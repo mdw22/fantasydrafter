@@ -312,6 +312,7 @@ export default function App() {
   const [autodraftEnabled, setAutodraftEnabled] = useState(false);
   const [draftStarted, setDraftStarted] = useState(() => loadBoolean(DRAFT_STARTED_STORAGE_KEY));
   const [myPickPosition, setMyPickPosition] = useState(loadPickPosition);
+  const [searchQuery, setSearchQuery] = useState("");
 
   useEffect(() => {
     // Fetched from public/data/cheat_sheet.json at runtime — regenerate
@@ -500,8 +501,20 @@ export default function App() {
     return computeDraftGrade(players, draftedIds, myRosterIds);
   }, [players, draftedIds, myRosterIds]);
 
+  // Case-insensitive substring match on player_display_name, applied on
+  // top of whichever tab/sort is active below — searching doesn't change
+  // ordering or tab scope, just narrows what's shown. Trimmed once here
+  // rather than per-row.
+  const normalizedSearch = searchQuery.trim().toLowerCase();
+
   const rows = useMemo(() => {
     if (!players || activeTab === ROSTER_SLOT_TAB) return [];
+
+    const bySearch = (list) =>
+      normalizedSearch
+        ? list.filter((p) => p.player_display_name.toLowerCase().includes(normalizedSearch))
+        : list;
+
     if (activeTab === "ALL") {
       const sorted = [...scoredAvailable];
       if (sortByStrategy) {
@@ -536,12 +549,14 @@ export default function App() {
       } else {
         sorted.sort((a, b) => a.vbd_rank_overall - b.vbd_rank_overall);
       }
-      return sorted;
+      return bySearch(sorted);
     }
-    return scoredAvailable
-      .filter((p) => p.position === activeTab)
-      .sort((a, b) => a.position_rank - b.position_rank);
-  }, [players, activeTab, scoredAvailable, sortByStrategy, rosterCounts, myRosterIds]);
+    return bySearch(
+      scoredAvailable
+        .filter((p) => p.position === activeTab)
+        .sort((a, b) => a.position_rank - b.position_rank)
+    );
+  }, [players, activeTab, scoredAvailable, sortByStrategy, rosterCounts, myRosterIds, normalizedSearch]);
 
   // Group by tier only for a single-position view — tiers are computed
   // within each position, so a "Tier 1" QB and a "Tier 1" RB aren't
@@ -627,17 +642,41 @@ export default function App() {
         </section>
       )}
 
-      <nav className="tabs">
-        {TABS.map((tab) => (
-          <button
-            key={tab}
-            className={`tab ${activeTab === tab ? "tab--active" : ""}`}
-            onClick={() => setActiveTab(tab)}
-          >
-            {tab}
-          </button>
-        ))}
-      </nav>
+      <div className="tabs-row">
+        <nav className="tabs">
+          {TABS.map((tab) => (
+            <button
+              key={tab}
+              className={`tab ${activeTab === tab ? "tab--active" : ""}`}
+              onClick={() => setActiveTab(tab)}
+            >
+              {tab}
+            </button>
+          ))}
+        </nav>
+        <div className="search-box" title={activeTab === ROSTER_SLOT_TAB ? "Not available on My Roster" : undefined}>
+          <input
+            type="text"
+            className="search-box__input"
+            placeholder="Search players..."
+            aria-label="Search players by name"
+            value={searchQuery}
+            disabled={activeTab === ROSTER_SLOT_TAB}
+            onChange={(e) => setSearchQuery(e.target.value)}
+          />
+          {searchQuery && activeTab !== ROSTER_SLOT_TAB && (
+            <button
+              type="button"
+              className="search-box__clear"
+              aria-label="Clear search"
+              title="Clear search"
+              onClick={() => setSearchQuery("")}
+            >
+              &times;
+            </button>
+          )}
+        </div>
+      </div>
 
       <div className="draft-controls">
         <div className="draft-controls__left">
@@ -771,28 +810,36 @@ export default function App() {
               </tr>
             </thead>
             <tbody>
-              {activeTab === "ALL"
-                ? rows.map((player) => (
-                    <PlayerRow
-                      key={player.player_id}
-                      player={player}
-                      rankField="vbd_rank_overall"
-                      onDraft={handleDraft}
-                      onDraftMine={handleDraftMine}
-                      myRosterFull={myRosterFull}
-                      draftStarted={draftStarted}
-                    />
-                  ))
-                : groupedByTier.map((group) => (
-                    <FragmentGroup
-                      key={group.tier}
-                      group={group}
-                      onDraft={handleDraft}
-                      onDraftMine={handleDraftMine}
-                      myRosterFull={myRosterFull}
-                      draftStarted={draftStarted}
-                    />
-                  ))}
+              {rows.length === 0 && normalizedSearch ? (
+                <tr>
+                  <td colSpan={6} className="no-results-row">
+                    No players match &ldquo;{searchQuery.trim()}&rdquo;.
+                  </td>
+                </tr>
+              ) : activeTab === "ALL" ? (
+                rows.map((player) => (
+                  <PlayerRow
+                    key={player.player_id}
+                    player={player}
+                    rankField="vbd_rank_overall"
+                    onDraft={handleDraft}
+                    onDraftMine={handleDraftMine}
+                    myRosterFull={myRosterFull}
+                    draftStarted={draftStarted}
+                  />
+                ))
+              ) : (
+                groupedByTier.map((group) => (
+                  <FragmentGroup
+                    key={group.tier}
+                    group={group}
+                    onDraft={handleDraft}
+                    onDraftMine={handleDraftMine}
+                    myRosterFull={myRosterFull}
+                    draftStarted={draftStarted}
+                  />
+                ))
+              )}
             </tbody>
           </table>
         )}
