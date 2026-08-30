@@ -37,6 +37,7 @@ from lib.config import (
     evidence_based_age_adjustment,
     EXCLUDED_ROSTER_STATUSES,
     MIN_RES_STREAK_WEEKS,
+    MANUAL_GAMES_MISSED_OVERRIDES,
 )
 
 
@@ -92,12 +93,26 @@ TEAM_CODE_ALIASES = {"AZ": "ARI"}
 
 def load_player_teams(current_season: int) -> pl.DataFrame | None:
     """
-    Pulls each player's current team for current_season from
-    load_rosters() (season-level roster snapshot). Backs both
-    load_currently_rostered_ids (the draftable-player filter) and
+    Pulls each player's current team AND season-level roster status for
+    current_season from load_rosters() (season-level roster snapshot).
+    Backs load_currently_rostered_ids (the draftable-player filter),
     apply_team_offense_adjustment (joining team-level context onto
-    individual player rows) — team codes normalized via
-    TEAM_CODE_ALIASES so the latter join doesn't silently miss players.
+    individual player rows), and filter_excluded_roster_status (see
+    current_season_status below) — team codes normalized via
+    TEAM_CODE_ALIASES so the offense-adjustment join doesn't silently
+    miss players.
+
+    current_season_status matters because load_current_roster_status()
+    (weekly, used for the RES-injury exclusion) can only see the PRIOR
+    season during the preseason window — no weekly data exists yet for
+    current_season itself (see that function's docstring). That means a
+    player who ended last season on a long-term RES streak (a real
+    season-ending injury) still reads as "currently out" going into a
+    new season even after a full offseason of recovery. This season-
+    level status is the freshest signal available before Week 1 — e.g. a
+    player back to "ACT" on their current_season roster despite an RES
+    streak last season is a real recovery, not stale data, and
+    filter_excluded_roster_status uses it to avoid dropping them.
 
     NOTE: uses load_rosters() (season-level), not load_rosters_weekly()
     (which we already use elsewhere for in-season active/reserve status).
@@ -124,10 +139,15 @@ def load_player_teams(current_season: int) -> pl.DataFrame | None:
     id_col = id_candidates[0]
 
     return (
-        rosters.select([id_col, "team"])
-        .drop_nulls()
+        rosters.select([id_col, "team", "status"])
+        # Only id_col/team need to be non-null (same as before this
+        # function also started carrying status) — status legitimately
+        # can be null for some rows and filter_excluded_roster_status
+        # treats a null/missing current_season_status as "no fresher
+        # signal available," not as "exclude."
+        .drop_nulls(subset=[id_col, "team"])
         .unique(subset=[id_col], keep="first")
-        .rename({id_col: "player_id"})
+        .rename({id_col: "player_id", "status": "current_season_status"})
         .with_columns(pl.col("team").replace(TEAM_CODE_ALIASES))
     )
 
@@ -212,6 +232,28 @@ def recency_weighted_projection(
     weighted = weighted.with_columns(
         pl.col("avg_games_played").clip(upper_bound=MAX_GAMES).alias("projected_games")
     )
+
+    # MANUAL_GAMES_MISSED_OVERRIDES only applies to the real upcoming season
+    # being projected — must not fire for bin/backtest.py's past-season
+    # reruns, which call this same function with historical `current_season`
+    # values where the override's absence didn't apply.
+    if current_season == CURRENT_SEASON_OVERRIDE and MANUAL_GAMES_MISSED_OVERRIDES:
+        override_caps = {
+            player_id: MAX_GAMES - games_missed
+            for player_id, games_missed in MANUAL_GAMES_MISSED_OVERRIDES.items()
+        }
+        cap_df = pl.DataFrame(
+            {
+                "player_id": list(override_caps.keys()),
+                "games_missed_cap": list(override_caps.values()),
+            }
+        )
+        weighted = weighted.join(cap_df, on="player_id", how="left").with_columns(
+            pl.when(pl.col("games_missed_cap").is_not_null())
+            .then(pl.min_horizontal("projected_games", "games_missed_cap"))
+            .otherwise(pl.col("projected_games"))
+            .alias("projected_games")
+        ).drop("games_missed_cap")
 
     weighted = weighted.with_columns(
         (pl.col("projected_ppg") * pl.col("projected_games")).alias(
@@ -354,7 +396,10 @@ def load_current_roster_status(current_season: int) -> pl.DataFrame:
 
 
 def filter_excluded_roster_status(
-    projections: pl.DataFrame, roster_status: pl.DataFrame, verbose: bool = True
+    projections: pl.DataFrame,
+    roster_status: pl.DataFrame,
+    player_teams: pl.DataFrame | None = None,
+    verbose: bool = True,
 ) -> pl.DataFrame:
     """
     Drop players whose most recent roster status is in
@@ -364,8 +409,31 @@ def filter_excluded_roster_status(
     MIN_RES_STREAK_WEEKS comments in config.py for why this is a hard drop
     rather than a discount, and why streak length (not just the single most
     recent week) gates it.
+
+    real bug found and fixed: roster_status (from load_current_roster_status)
+    can only see the PRIOR season's weekly data during the preseason window
+    (no weekly data exists yet for current_season — see that function's
+    docstring), so a player who ended last season on a real season-ending
+    RES streak still read as "currently out" even after a full healthy
+    offseason. Confirmed concretely: Garrett Wilson, Malik Nabers, and
+    Calvin Ridley all ended 2025 on 8+ week RES streaks (real injuries) but
+    are already back to "ACT" on their actual current_season roster — and
+    were being silently dropped from the cheat sheet entirely despite that.
+    player_teams' current_season_status (load_player_teams — the freshest
+    signal available pre-Week 1) is now used to override the stale
+    exclusion: a player back to "ACT" on their CURRENT roster is kept
+    regardless of how last season ended. A player with no current_season_status
+    match (player_teams=None, or an ID that didn't match) falls back to the
+    old streak-only behavior — this can only ever remove exclusions, never
+    add new ones a caller didn't already ask for.
     """
     projections = projections.join(roster_status, on="player_id", how="left")
+    if player_teams is not None:
+        projections = projections.join(
+            player_teams.select(["player_id", "current_season_status"]), on="player_id", how="left"
+        )
+    else:
+        projections = projections.with_columns(pl.lit(None, dtype=pl.Utf8).alias("current_season_status"))
 
     before_count = projections.height
     # fill_null(False): a player with no matching row in roster_status
@@ -373,11 +441,22 @@ def filter_excluded_roster_status(
     # as excluded — is_in() on a null status evaluates to null, and
     # .filter() drops null rows same as False, so without this every
     # unmatched player would silently disappear from the pool.
-    excluded_mask = (
+    stale_streak_flag = (
         pl.col("roster_status").is_in(list(EXCLUDED_ROSTER_STATUSES))
         & (pl.col("roster_status_streak_weeks") >= MIN_RES_STREAK_WEEKS)
     ).fill_null(False)
-    projections = projections.filter(~excluded_mask)
+    # current_season_status null (no fresher signal) does NOT override —
+    # only an actual "ACT" on the current roster does.
+    confirmed_active_now = (pl.col("current_season_status") == "ACT").fill_null(False)
+    # Materialized into a real column (via with_columns) before dropping
+    # current_season_status below — pl.col() expressions are evaluated
+    # lazily at .filter() time, not when the pl.Expr is built, so building
+    # excluded_mask and dropping the column it depends on in the wrong
+    # order raises a ColumnNotFoundError at filter time (hit this directly
+    # while building this fix).
+    projections = projections.with_columns((stale_streak_flag & ~confirmed_active_now).alias("_excluded"))
+    projections = projections.drop("current_season_status")
+    projections = projections.filter(~pl.col("_excluded")).drop("_excluded")
     dropped = before_count - projections.height
     if dropped and verbose:
         print(f"  Dropped {dropped} players with {MIN_RES_STREAK_WEEKS}+ consecutive weeks on an excluded roster status ({sorted(EXCLUDED_ROSTER_STATUSES)}).")
@@ -454,7 +533,13 @@ def apply_team_offense_adjustment(
     if player_teams is None:
         return projections.with_columns(pl.lit(1.0).alias("team_offense_adjustment_factor"))
 
-    projections = projections.join(player_teams, on="player_id", how="left")
+    # Selecting only ["player_id", "team"] rather than joining the whole
+    # player_teams frame — it also carries current_season_status now (see
+    # load_player_teams), which filter_excluded_roster_status joins in
+    # separately later; joining the full frame here would leave that
+    # column sitting unused on `projections` well before its actual
+    # consumer, an implicit ordering dependency worth avoiding.
+    projections = projections.join(player_teams.select(["player_id", "team"]), on="player_id", how="left")
     projections = projections.join(team_offense, on="team", how="left")
 
     projections = projections.with_columns(
@@ -786,7 +871,7 @@ def main(force_recompute: bool = False):
         roster_status = load_current_roster_status(current_season)
 
         print("Dropping players with an excluded roster status (e.g. season-ending injury)...")
-        projections = filter_excluded_roster_status(projections, roster_status)
+        projections = filter_excluded_roster_status(projections, roster_status, player_teams)
 
         print("Ranking within position...")
         projections = add_position_rank(projections)

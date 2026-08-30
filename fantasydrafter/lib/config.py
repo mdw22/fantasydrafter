@@ -142,11 +142,26 @@ MAX_GAMES = 17
 # QB was never touched by any of this (its own backtest signal was
 # always weak either way).
 #
-# Treat RB as reverted-and-validated; WR and TE both stay at the
-# grid-search values, low-confidence pending their own evidence.
+# WR UPDATE (ESPN consensus comparison diagnostic — see PROJECTNOTES.md
+# "ESPN consensus comparison diagnostic + fixes"): retuned again, from
+# 25/0.06 to 27/0.05. That comparison found WR as the weakest-agreement
+# position vs. ESPN's consensus rankings, driven by underrating
+# established still-productive veterans (Adams, McLaurin, Evans, Godwin)
+# — the same pattern the Evans complaint above already pointed at.
+# Tested three curves directly (real backtest + a full pipeline rerun
+# against ESPN): 27/0.05 recovers most of the ESPN-agreement gain a full
+# revert to 29/0.04 would give, for under half that revert's backtest
+# cost (-0.0040 WR rank correlation vs. -0.0083). A genuine measured
+# middle ground, not a split-the-difference guess — see PROJECTNOTES.md
+# for the full comparison table.
+#
+# Treat RB as reverted-and-validated, WR as re-tuned-and-validated
+# against two independent signals now (backtest + ESPN consensus). TE
+# stays at the grid-search value, low-confidence pending its own
+# evidence — neither diagnostic has looked at it directly.
 AGE_CURVES = {
     "RB": (27, 0.06),
-    "WR": (25, 0.06),
+    "WR": (27, 0.05),
     "TE": (25, 0.06),
     "QB": (32, 0.02),
 }
@@ -378,8 +393,40 @@ EXCLUDED_ROSTER_STATUSES = {"RES"}
 # 2026 outlook — he should NOT be excluded, but a single-week check would
 # have dropped him too.
 MIN_RES_STREAK_WEEKS = 4
- 
- 
+
+
+# ---------------------------------------------------------------------------
+# Manual games-missed overrides
+# ---------------------------------------------------------------------------
+#
+# Fallback for an absence the data source has no way to surface at all —
+# e.g. a suspension or Commissioner's Exempt List placement. Unlike an
+# injury (see EXCLUDED_ROSTER_STATUSES above), load_rosters() keeps showing
+# "ACT" through this, and load_rosters_weekly() has no current-season rows
+# yet to catch it either (no weekly data exists until games start) — see the
+# suspension-vs-injury gotcha in PROJECTNOTES.md. This is the manual
+# override that gotcha flagged as the fallback.
+#
+# Keyed by player_id (gsis id, not name — names aren't guaranteed unique)
+# mapped to games assumed missed for CURRENT_SEASON_OVERRIDE specifically.
+# Applied in recency_weighted_projection() as an extra clip on top of
+# MAX_GAMES, and ONLY when projecting CURRENT_SEASON_OVERRIDE itself — must
+# NOT fire during bin/backtest.py's past-season reruns, which call the same
+# function with historical years where this absence didn't apply.
+#
+# Josh Jacobs (00-0035700, GB RB): placed on the Commissioner's Exempt List
+# ~2026-08-26 pending an NFL personal-conduct review (domestic-violence
+# charges from a May 2026 arrest; court date 2026-11-17). Not a finalized
+# suspension as of this writing — timing/length still unresolved, and he
+# could plausibly open the season on the Exempt List without yet being
+# formally suspended. 6 games used as a working estimate (the CBA baseline
+# for a first domestic-violence violation) per user direction. Revisit once
+# the league actually rules.
+MANUAL_GAMES_MISSED_OVERRIDES = {
+    "00-0035700": 6,  # Josh Jacobs — Exempt List / expected suspension
+}
+
+
 # ---------------------------------------------------------------------------
 # League settings — defaults based on the user's actual league. Meant to be
 # user-editable (e.g. exposed as form inputs in the eventual React app).

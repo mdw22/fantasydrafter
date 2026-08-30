@@ -373,6 +373,131 @@ irreducible variance than a bug: 2023 just had an unusually large
 **No fix proposed or applied** — flagging this as explained/understood
 rather than a mystery, not as something actionable.
 
+## ESPN consensus comparison diagnostic + fixes
+
+Triggered by a direct request to compare our rankings against ESPN's
+consensus and fine-tune toward market agreement without straight-copying
+ESPN's own numbers. Built `fantasydrafter/bin/espn_comparison.py` — a
+diagnostic (not part of the regular pipeline) that pulls ESPN's PPR
+consensus rankings from their undocumented `leaguedefaults/3` endpoint
+(`GET .../seasons/{season}/segments/0/leaguedefaults/3?view=kona_player_info`,
+`x-fantasy-filter` header sorted by `sortDraftRanks.PPR`) — no league auth
+needed, this is the generic default-league ranking set ESPN shows every
+user, not tied to a private league. Joins against `cheat_sheet.csv` by
+normalized name, reports overall and per-position rank correlation plus
+the biggest disagreements each direction. Real bug hit and fixed while
+building it: ESPN's `defaultPositionId` uses its own numbering scheme
+(1=QB/2=RB/3=WR/4=TE/5=K/16=D/ST), NOT the same table as `eligibleSlots`
+(2=RB/4=WR/6=TE/17=K, the one `espn_api`'s POSITION_MAP uses) — confirmed
+empirically against known players (Trey McBride, a real TE, was coming
+back mapped as "WR"). Using the wrong table meant only RB and DEF
+happened to match by coincidence; QB/WR/TE/K were silently returning ~0
+matches each. `vbd_rank_overall` is excluded from the cross-position
+comparison tables for K/DEF specifically — it's deliberately suppressed
+via `LATE_ROUND_VBD_OFFSET` (see "K/DEF late-round push" above), so
+comparing that suppressed number against ESPN's real ADP would just
+re-report a known, intentional design choice as a bug.
+
+### Real bug found and fixed: stale prior-season injury status was dropping healthy, currently-active players
+
+The single biggest driver of "wonky-looking" rankings, found while
+investigating why several well-known players (Garrett Wilson, Malik
+Nabers, Calvin Ridley, 49 others) were missing from the cheat sheet
+entirely rather than just ranked oddly. `load_current_roster_status()`
+(used by `filter_excluded_roster_status` — see "Players on long-term
+reserve" above) can only see the PRIOR season's weekly data during the
+preseason window, since `load_rosters_weekly()` has no rows yet for the
+season being drafted for (confirmed: it validates against nflreadpy's
+own `get_current_season()`, which doesn't roll over until games start).
+Concretely: all three of the above ended 2025 on genuine 8+ week RES
+streaks (real season-ending injuries, correctly identified as such at
+the time) — but by the 2026 preseason they're fully recovered and back
+to "ACT" on their real current-season roster, which `load_rosters()`
+already confirms. The exclusion logic had no way to see that recovery
+and was still dropping them as if the injury were ongoing.
+
+**Fixed**: `load_player_teams()` now also carries each player's
+season-level `current_season_status` (from the same `load_rosters()`
+call already being made for the currently-rostered filter — no new data
+source). `filter_excluded_roster_status()` takes this as a new
+`player_teams` parameter and only keeps the exclusion in effect when the
+player is NOT confirmed "ACT" on their actual current-season roster —
+a player back to "ACT" overrides the stale streak; a player with no
+current-season match (retired, off every roster, or genuinely still on
+RES) falls back to the old streak-only behavior unchanged. Directly
+verified this isn't overly broad before shipping: of 311 players with a
+qualifying 2025 RES streak, 205 are back to "ACT" now (correctly
+un-excluded) and the rest (still RES, retired, or off rosters entirely)
+correctly remain excluded — checked player-by-player via
+`load_current_roster_status()`/`load_player_teams()` directly, not just
+by reading the code. `bin/backtest.py` is unaffected — it calls
+`filter_excluded_roster_status()` without the new `player_teams`
+argument (defaults to `None`, old behavior preserved), and a past
+backtest year already has full in-season weekly data anyway, so the
+staleness this fixes never applied there in the first place. Real
+secondary bug hit while implementing this: building `excluded_mask` as a
+bare `pl.Expr` referencing `current_season_status` and then dropping
+that column before calling `.filter()` raised `ColumnNotFoundError` —
+`pl.col()` expressions evaluate lazily at `.filter()` time, not when
+built, so the mask has to be materialized into a real column (via
+`with_columns`) before the column it depends on is dropped.
+
+**Result**: cheat sheet pool went from 606 to 658 players after this fix
+alone (before any ESPN-driven tuning below).
+
+### WR age curve retuned toward ESPN consensus — a deliberate, quantified middle ground
+
+With the roster-status bug fixed, the ESPN comparison's remaining
+biggest per-position gap was WR (rank correlation 0.51, weakest of any
+position with a meaningful sample). The dominant pattern: established
+still-productive veteran WRs (Davante Adams, Terry McLaurin, Mike Evans,
+Chris Godwin) consistently underrated relative to ESPN — pointing at the
+same `AGE_CURVES` WR knob already flagged low-confidence in "Tuning"
+above (grid-search-retuned to `(25, 0.06)`, versus the original
+domain-knowledge `(29, 0.04)`). That prior investigation had already
+found reverting WR fully back to `(29, 0.04)` made the real backtest
+WORSE in 5/5 years — a genuine tension between "matches what actually
+happened historically" (the backtest) and "matches what the market
+currently believes" (ESPN consensus), not a bug with one obviously
+correct fix.
+
+Tested three curves directly (backtest via `bin/backtest.py`'s real
+`evaluate()`/`mean_rank_correlation()` helpers, ESPN agreement via a full
+pipeline rerun + `bin/espn_comparison.py`) rather than guessing:
+
+| WR curve | Backtest WR rank corr | ESPN WR rank corr | Davante Adams gap | Terry McLaurin gap | Mike Evans gap |
+|---|---|---|---|---|---|
+| `(25, 0.06)` (prior) | 0.7653 | 0.5079 | 18 | 25 | 31 |
+| `(27, 0.05)` (new) | 0.7613 (-0.0040) | 0.5169 | 7 | 20 | 24 |
+| `(29, 0.04)` (original) | 0.7570 (-0.0083) | not tested full-pipeline | — | — | — |
+
+Discussed directly and resolved: **applied `(27, 0.05)`** — a genuine
+middle ground, not a split-the-difference guess. Recovers most of the
+ESPN-agreement gain (Adams' gap nearly closes entirely) for under half
+the backtest cost a full revert to `(29, 0.04)` would take. RB and TE
+curves untouched (RB already reverted-and-validated per "Tuning" above;
+TE has no ESPN-driven evidence pointing at it the way WR does — its own
+ESPN rank correlation, 0.56, isn't a standout weak spot the way WR's
+0.51 was against WR's much larger sample size).
+
+**Explicitly NOT changed, despite showing up as a big disagreement**:
+QBs (Mahomes, Stroud, Love, Bo Nix, Caleb Williams, among others) rank
+notably HIGHER in our cross-position VBD than ESPN's ADP. Concluded this
+is very likely NOT a bug — ESPN's ADP reflects real single-QB-league
+drafting psychology (a team only needs one QB, so real market ADP
+systematically slides the position down even for good players, a
+well-known effect), while VBD math is deliberately scarcity-based and
+isn't supposed to reproduce that. "Straight copying ESPN" here would
+mean discarding the actual reason VBD exists. Left alone.
+
+**Also NOT chased, flagged as a real but lower-priority limitation**:
+rookies and limited-history players (Matthew Golden, Omarion Hampton,
+Cam Skattebo, Jayden Daniels) are systematically underrated — a pure
+historical-stats model structurally can't do better here without
+external draft-capital/depth-chart data, same reasoning already
+documented for the ADP proxy ("won't catch hype-driven real ADP
+shifts"). Not something a knob can fix.
+
 ## Kicker + Defense (K/DEF)
 
 Both now covered end-to-end: `compute_fantasy_points.py` → `projection_model.py`
@@ -988,7 +1113,10 @@ nothing local-only except gitignored secrets (see the ESPN section).
   for the reformulated (rushing-only) signal. AGE_CURVES: RB reverted to
   the original domain-knowledge value and backtest-validated (real
   overfitting evidence, not just theoretical caution — see that same
-  section); WR and TE remain at the grid-search values, still flagged
+  section); WR re-tuned again to (27, 0.05) via the ESPN consensus
+  comparison diagnostic (see that section below) — now validated against
+  two independent signals (backtest + ESPN agreement), a step up from
+  "low-confidence." TE remains at the grid-search value, still flagged
   low-confidence, don't trust a future grid_search.py Stage 3 run just
   because it looks "consistent." AGE_TREND_DAMPENING re-checked and
   found genuinely unstable against different curve combinations — kept
