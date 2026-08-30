@@ -364,15 +364,20 @@ export default function App() {
     setMyPickPosition(Math.min(TEAM_COUNT, Math.max(1, Math.round(parsed))));
   };
 
-  // Fills in the picks that would've happened before your turn if you're
-  // joining a draft at any position other than #1 — a structural
-  // necessity (the board can't sensibly show you "on the clock" for pick
-  // 5 with picks 1-4 not existing), not an optional test convenience, so
-  // this runs regardless of the autodraft toggle.
+  // Gated by the Autodraft toggle — same as the ongoing per-round autodraft
+  // below (see handleDraftMine). With it off (the real-draft default),
+  // Start Draft only unlocks the board; every pick, including the ones
+  // before your turn, gets marked by hand as it actually happens. With it
+  // on, the picks that would've already happened before your turn (if
+  // you're joining at any position other than #1) get pre-filled so the
+  // board doesn't show you "on the clock" for pick 5 with picks 1-4
+  // missing — useful for testing, not real draft-day behavior.
   const handleStartDraft = () => {
     if (draftStarted || !players || !isValidPickPosition) return;
-    const picksBeforeMe = myPickPosition - 1;
-    setDraftedIds(simulateOpponentPicks(picksBeforeMe, draftedIds, players));
+    if (autodraftEnabled) {
+      const picksBeforeMe = myPickPosition - 1;
+      setDraftedIds(simulateOpponentPicks(picksBeforeMe, draftedIds, players));
+    }
     setDraftStarted(true);
   };
 

@@ -1039,11 +1039,20 @@ happened before your turn get filled in automatically.
   pre-draft-start case specifically. A prompt below the controls row
   ("Enter your pick number and click Start Draft to begin.") explains why.
 - **Start Draft pre-fill**: `picksBeforeMe = myPickPosition - 1` opponent
-  picks get simulated immediately via the shared helper (see below) —
-  this happens **unconditionally**, regardless of the "Autodraft
-  (testing)" toggle. These aren't optional test picks; they're a
-  structural necessity (the board can't sensibly show you "on the clock"
-  for pick 5 with picks 1-4 not existing).
+  picks get simulated immediately via the shared helper (see below).
+  **UPDATE (changed on user request)**: originally ran unconditionally
+  regardless of the "Autodraft (testing)" toggle, reasoned as a structural
+  necessity (the board can't sensibly show you "on the clock" for pick 5
+  with picks 1-4 not existing) rather than an optional test convenience.
+  Real draft-day use surfaced the opposite problem: picks 1-4 are real
+  picks another manager is about to make, not yet known, so simulating
+  them as already-decided was actively wrong for the non-autodraft case
+  — not just a nice-to-have gap. Now gated by the Autodraft toggle like
+  every other simulated pick in this flow: off (the real-draft default),
+  Start Draft only unlocks the board and every pick — including the ones
+  before your turn — gets marked by hand as it actually happens; on, the
+  pre-fill behaves as before, useful for testing a mid-draft-position
+  start without manually clicking through the picks before it.
 - **Ongoing rounds now use real snake math** instead of a flat 13:
   `computeSnakePickNumber(round, myPickPosition, teamCount)` and
   `computeOpponentGap(round, myPickPosition, teamCount)` in
