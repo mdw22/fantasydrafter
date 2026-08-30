@@ -38,6 +38,7 @@ from lib.config import (
     EXCLUDED_ROSTER_STATUSES,
     MIN_RES_STREAK_WEEKS,
     MANUAL_GAMES_MISSED_OVERRIDES,
+    MANUAL_PROJECTED_GAMES_OVERRIDES,
 )
 
 
@@ -254,6 +255,22 @@ def recency_weighted_projection(
             .otherwise(pl.col("projected_games"))
             .alias("projected_games")
         ).drop("games_missed_cap")
+
+    # MANUAL_PROJECTED_GAMES_OVERRIDES — same current-season-only gating as
+    # MANUAL_GAMES_MISSED_OVERRIDES above, but sets projected_games directly
+    # rather than clipping it, since this corrects the opposite direction
+    # (recency-weighted average too LOW because of resolved, non-recurring
+    # past absences) — a clip can only push a value down, never up.
+    if current_season == CURRENT_SEASON_OVERRIDE and MANUAL_PROJECTED_GAMES_OVERRIDES:
+        override_df = pl.DataFrame(
+            {
+                "player_id": list(MANUAL_PROJECTED_GAMES_OVERRIDES.keys()),
+                "games_override": list(MANUAL_PROJECTED_GAMES_OVERRIDES.values()),
+            }
+        )
+        weighted = weighted.join(override_df, on="player_id", how="left").with_columns(
+            pl.coalesce(["games_override", "projected_games"]).alias("projected_games")
+        ).drop("games_override")
 
     weighted = weighted.with_columns(
         (pl.col("projected_ppg") * pl.col("projected_games")).alias(

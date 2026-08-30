@@ -349,11 +349,33 @@ QB_RUSHING_EMPHASIS_STRENGTH = 0.05
 # _points_weighted_position_average() in projection_model.py, shared
 # with the QB rushing emphasis adjustment above for the same reason.
 #
-# 0 = no effect, 1 = full pass-through. 0.3 confirmed by
+# 0 = no effect, 1 = full pass-through.
+#
+# UPDATE (ESPN point-magnitude diagnostic — see PROJECTNOTES.md "Target
+# share adjustment strength retuned"): the "0.3 confirmed... genuine
+# interior optimum" claim below was stale — re-tested fresh against the
+# CURRENT config (post WR-age-curve and QB-rushing-emphasis changes made
+# later in the project) and 0.3 was no longer the winner; the whole
+# 0.0-0.4 range scores within backtest noise of each other, with 0.0
+# actually scoring marginally best. Separately, and independently,
+# comparing our own point TOTALS (not just rank order) against ESPN's
+# real projections found strength was the dominant driver (0.74
+# correlation) of a real, large over-projection for elite dual-threat/
+# high-target-share players — Gibbs and Bijan Robinson were both 100+
+# points above ESPN's own number at 0.3. Retuned down to 0.1: closes
+# most of that gap (Gibbs +36 vs ESPN instead of +103) while keeping
+# some of the WR1-vs-WR3 differentiation signal alive, at negligible
+# backtest cost per the above. 0.0 closes the gap almost entirely
+# (Gibbs/Bijan within a few points of ESPN) but fully disables that
+# differentiation signal — discussed directly, user chose the partial
+# 0.1 retention over full removal.
+#
+# Original note, now superseded but kept for history: "0.3 confirmed by
 # bin/grid_search.py (Stage 6) — landed on a genuine interior optimum
 # (1.5, the highest tested value, was NOT the winner), matching the
-# initial guess.
-TARGET_SHARE_ADJUSTMENT_STRENGTH = 0.3
+# initial guess." Worth rerunning Stage 6 fresh (it's stale, per above)
+# if TARGET_SHARE_ADJUSTMENT_STRENGTH gets revisited again.
+TARGET_SHARE_ADJUSTMENT_STRENGTH = 0.1
 
 
 # ---------------------------------------------------------------------------
@@ -424,6 +446,35 @@ MIN_RES_STREAK_WEEKS = 4
 # the league actually rules.
 MANUAL_GAMES_MISSED_OVERRIDES = {
     "00-0035700": 6,  # Josh Jacobs — Exempt List / expected suspension
+}
+
+# The opposite direction of the override above — for a player whose
+# recency-weighted games_played is artificially LOW because of past
+# absences that are already fully resolved and don't recur (a healed
+# injury, a suspension already served), not an ongoing availability risk.
+# MANUAL_GAMES_MISSED_OVERRIDES can only push projected_games DOWN (it's
+# an upper-bound clip on top of MAX_GAMES); a player whose true games
+# outlook is HIGHER than what the recency-weighted average alone
+# produces needs projected_games set directly instead of clipped.
+#
+# Keyed by player_id -> the games value to use directly for
+# CURRENT_SEASON_OVERRIDE, same current-season-only gating as
+# MANUAL_GAMES_MISSED_OVERRIDES (must not contaminate bin/backtest.py's
+# historical reruns).
+#
+# Rashee Rice (00-0039067, KC WR): per-game efficiency has climbed every
+# season (13.3 -> 16.2 -> 18.8 ppg, 2023-2025) but games_played cratered
+# for two UNRELATED, already-resolved reasons — a torn ACL that cost him
+# most of 2024 (fully healed) and a 6-game suspension in 2025 (already
+# served, see the suspension-vs-injury gotcha in PROJECTNOTES.md — no
+# signal exists to distinguish this from a chronic injury pattern, which
+# it isn't). The recency-weighted average, which leans hardest on 2025
+# (his fewest-games season), came out to ~7.8 games for 2026 — crushing
+# his projection (128 pts, WR46, negative VBD) despite a genuinely elite
+# per-game rate. Set to 16 here (a healthy full season, one game short of
+# MAX_GAMES as a small hedge) per user direction.
+MANUAL_PROJECTED_GAMES_OVERRIDES = {
+    "00-0039067": 16,  # Rashee Rice — resolved ACL + served suspension, not chronic
 }
 
 

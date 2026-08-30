@@ -173,8 +173,10 @@ differentiator.
   on a team identically) with each player's own share of that team's
   passing volume, differentiating a true WR1 from a same-team WR3, or a
   receiving back from a between-the-tackles committee runner.
-  `TARGET_SHARE_ADJUSTMENT_STRENGTH=0.3` (grid-searched, confirmed
-  initial guess, genuine interior optimum — 1.5 was tested and lost).
+  `TARGET_SHARE_ADJUSTMENT_STRENGTH` originally 0.3 (grid-searched,
+  confirmed initial guess, genuine interior optimum — 1.5 was tested and
+  lost); **retuned to 0.1** later — see "Target share adjustment strength
+  retuned" below.
 
 Both required extending `compute_fantasy_points.py`'s `build_season_summary()`
 to retain raw targets/rushing_yards/passing_yards per player-season (previously
@@ -498,6 +500,77 @@ external draft-capital/depth-chart data, same reasoning already
 documented for the ADP proxy ("won't catch hype-driven real ADP
 shifts"). Not something a knob can fix.
 
+### Target share adjustment strength retuned — a second, more direct ESPN diagnostic
+
+Triggered by a direct complaint ("Gibbs/Bijan projections seem too
+high — ESPN has them at 364/352") pointing at specific numbers, not just
+a vague "looks off." The earlier ESPN diagnostic (above) only compared
+RANK order — this one needed actual point MAGNITUDE, a different ESPN
+field entirely. Found it in the same `leaguedefaults/3` response's
+`stats` array: the row with `scoringPeriodId=0` (season total),
+`statSourceId=1` (projected, not actual), `statSplitTypeId=0` (season
+split, not per-game) is ESPN's own season-total point projection —
+confirmed against Gibbs' real cited value (364.86) before trusting it.
+Added `_extract_projected_points()` / `espn_projected_points` to
+`bin/espn_comparison.py`.
+
+**Real, quantified pattern, not just these two players.** Joined our
+`projected_fantasy_points` against `espn_projected_points` for the
+top-60 ESPN-ranked QB/RB/WR/TE: mean difference was only -13.8 (looks
+fine in aggregate!) but that hid high variance in both directions —
+`corr(our_points - espn_points, target_share_adjustment_factor) = 0.74`,
+a strong, direct signal that this ONE knob was the dominant driver of
+over-projecting elite dual-threat/high-target-share players specifically
+(Gibbs +103 over ESPN, Bijan +129, Amon-Ra St. Brown +100, Trey McBride
++91 — all with `target_share_adjustment_factor` > 1.25), while a
+DIFFERENT, unrelated problem (rookies/limited-history players, already
+flagged above) was independently dragging the average back down,
+masking the target-share issue in the pooled mean.
+
+**The backtest justification for the existing value was stale, not just
+wrong-in-hindsight.** Re-ran the exact Stage 6 objective
+(`bin/grid_search.py`'s `search_target_share_strength`, mean of RB/WR/TE
+rank correlation) fresh against a grid from 0.0-0.5: the whole range
+scores within ~0.002 of each other (0.7432-0.7456) — essentially flat —
+and **0.0, not 0.3, is now the marginal winner**. The original "0.3
+confirmed... genuine interior optimum" note was true when it was
+measured, but Stage 6 was never rerun after later, unrelated config
+changes made elsewhere in this project (the WR age curve retune earlier
+in this same investigation, the QB rushing emphasis reformulation) —
+those shifted what's optimal for this downstream-dependent knob without
+anyone noticing, since nothing prompted a rerun. A real, generalizable
+gotcha: **a staged grid search's later-stage results silently rot as
+earlier stages get retuned independently** — worth rerunning the whole
+staged search, not just the stage being revisited, if this happens again.
+
+**Tested three values directly** (real backtest via the reproduced
+Stage 6 metric + a full pipeline rerun + `bin/espn_comparison.py` for
+each):
+
+| Value | Gibbs vs ESPN | Bijan vs ESPN | Backtest (RB/WR/TE avg) |
+|---|---|---|---|
+| 0.3 (prior) | 467.9 vs 364.9 (+103) | 482.0 vs 352.8 (+129) | 0.7450 |
+| 0.1 (new) | 401.3 vs 364.9 (+36) | 395.7 vs 352.8 (+43) | ~0.745 (untested exactly, between neighbors) |
+| 0.0 | 368.0 vs 364.9 (+3) | 352.5 vs 352.8 (-0.2) | 0.7456 (best) |
+
+0.0 essentially eliminates the Gibbs/Bijan gap entirely (within a few
+points), and is backtest-neutral-to-best — but it isn't a pure free
+win: at 0.0 the adjustment is fully disabled, and a real, opposite
+effect shows up — Puka Nacua swings to being UNDER-projected by 25.6 vs
+ESPN (she was +42.8 OVER at 0.3), since her elite target share was the
+kind of signal this adjustment existed to reward in the first place.
+This is a real design tradeoff (keep some WR1-vs-WR3 differentiation vs.
+minimize magnitude error against ESPN), not just a magnitude dial.
+
+**Discussed directly and resolved: applied `TARGET_SHARE_ADJUSTMENT_
+STRENGTH = 0.1`** — closes most of the Gibbs/Bijan gap (+103 -> +36,
++129 -> +43) while keeping a reduced version of the differentiation
+signal alive, at backtest cost indistinguishable from noise either way.
+Verified end-to-end via a full pipeline rerun at the final value (not
+just extrapolated from the two test points): Gibbs 401.28 pts / RB1 /
+VBD 257.7, Bijan 395.71 pts / RB2 / VBD 252.1, matching the 0.1 test
+run exactly.
+
 ## Kicker + Defense (K/DEF)
 
 Both now covered end-to-end: `compute_fantasy_points.py` → `projection_model.py`
@@ -769,24 +842,47 @@ undiscounted VBD and tiers among themselves:
   dumped into one mega-tier. A percentage-of-points threshold self-scales
   instead.
 - **No real signal distinguishes "missed games from a served suspension"
-  from "missed games from injury"** in the games-played projection —
-  known gap, not fixed. Rashee Rice missed 6 games to an NFL suspension
-  in 2025 (already served, no bearing on 2026) and the model's crude
-  games-played-per-season proxy penalizes it exactly like his 2024 ACL-
-  related absence, dragging his projected games down to ~9 of 17 despite
-  an elite ~17 ppg rate. Investigated two ways to distinguish them and
-  both dead-ended: (1) `load_rosters_weekly()`'s `status_description_abbr`
-  sub-codes (R01/R30/R40/etc.) aren't documented anywhere in nflverse's
-  own dictionaries, and are empirically inconsistent — Calvin Ridley's
-  real suspension shows `R30`, Deshaun Watson's shows `R40` in one season
-  and `R01`/`R04` in others (his actual injury-driven reserve stints); (2)
+  from "missed games from injury"** in the games-played projection.
+  Investigated two ways to distinguish them and both dead-ended: (1)
+  `load_rosters_weekly()`'s `status_description_abbr` sub-codes
+  (R01/R30/R40/etc.) aren't documented anywhere in nflverse's own
+  dictionaries, and are empirically inconsistent — Calvin Ridley's real
+  suspension shows `R30`, Deshaun Watson's shows `R40` in one season and
+  `R01`/`R04` in others (his actual injury-driven reserve stints); (2)
   cross-referencing `load_injuries()` for a "not injury related"
   designation doesn't work either — that table is simply empty during a
   suspension (same blind spot as the original load_injuries() problem
   above: no entries generated when a player isn't practicing with the
-  team, whether that's IR or suspension). If revisiting, a manual
-  override list for specific known player-seasons is the fallback that
-  doesn't require guessing at undocumented codes.
+  team, whether that's IR or suspension).
+
+  **UPDATE — fixed for a concrete case via the manual-override fallback
+  this gap always pointed at** (triggered by a direct "why is Rashee Rice
+  ranked so low" question). Rashee Rice's per-game efficiency has climbed
+  every season (13.3 -> 16.2 -> 18.8 ppg, 2023-2025) but games_played
+  cratered for two UNRELATED, already-resolved reasons — a torn ACL that
+  cost him most of 2024 (fully healed) and the 6-game suspension above
+  (already served, no bearing on 2026). The recency-weighted average,
+  leaning hardest on 2025 (his fewest-games season), came out to ~7.8
+  projected games for 2026 — not the "~9 of 17" this note originally
+  estimated, worse: it crushed his full projection (128 pts, WR46,
+  **negative** VBD) despite the elite per-game rate. Added
+  `MANUAL_PROJECTED_GAMES_OVERRIDES` in `lib/config.py` — the mirror
+  image of `MANUAL_GAMES_MISSED_OVERRIDES` (see "Manual games-missed
+  overrides" section), for the opposite correction direction: that one
+  clips `projected_games` DOWN for an ongoing risk the data can't see
+  (Josh Jacobs' suspension); this one sets it DIRECTLY for a player whose
+  true outlook is HIGHER than the recency-weighted average alone
+  produces, because past absences are resolved and non-recurring rather
+  than an ongoing pattern — a clip can only push a value down, never up,
+  so this needed a different mechanism, wired into the same
+  `recency_weighted_projection()` function in `projection_model.py` right
+  after the existing clip, with the same current-season-only gating
+  (can't contaminate `bin/backtest.py`'s historical reruns). Set Rice to
+  16 games (a healthy season, one short of `MAX_GAMES` as a small hedge)
+  per user direction. **Result**: 262.4 pts, **WR9**, tier 3, VBD 114.4 —
+  low-end WR1 territory, matching his actual per-game production. Verified
+  Josh Jacobs' own override is unaffected (still 11 games) — the two
+  mechanisms are independent, keyed by disjoint player_ids.
 
 ## Build order / status
 

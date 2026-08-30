@@ -42,12 +42,36 @@ ESPN_POSITION_MAP = {1: "QB", 2: "RB", 3: "WR", 4: "TE", 5: "K", 16: "DEF"}
 CACHE_PATH = Path("lib/espn_rankings.csv")
 
 
+def _extract_projected_points(player: dict, season: int) -> float | None:
+    """
+    ESPN's season-total PPR point projection for `player`, from the
+    `stats` array — found by inspecting the raw response directly (not
+    documented anywhere): the row with scoringPeriodId=0 (season total,
+    not a specific week), statSourceId=1 (projected, not actual),
+    statSplitTypeId=0 (season split, not per-game), and seasonId matching
+    the season requested. Confirmed against a known real value (Jahmyr
+    Gibbs, 364.86) before trusting this field.
+    """
+    for s in player.get("stats", []):
+        if (
+            s.get("scoringPeriodId") == 0
+            and s.get("statSourceId") == 1
+            and s.get("statSplitTypeId") == 0
+            and s.get("seasonId") == season
+        ):
+            return s.get("appliedTotal")
+    return None
+
+
 def fetch_espn_rankings(season: int, limit: int = 700) -> pl.DataFrame:
     """
     Pulls ESPN's default-league PPR draft rankings. Each player's
     ownership.averageDraftPosition is real crowd-sourced ADP (not our
     prior-season-finish proxy); draftRanksByRankType.PPR.rank is ESPN's
-    own single editorial ranking. Both are useful, kept separately.
+    own single editorial ranking; espn_projected_points is ESPN's own
+    season-total point projection (see _extract_projected_points) — a
+    much more direct calibration check than rank order alone, since two
+    rankings can agree on ORDER while disagreeing wildly on MAGNITUDE.
     """
     resp = requests.get(
         ESPN_URL.format(season=season),
@@ -79,6 +103,7 @@ def fetch_espn_rankings(season: int, limit: int = 700) -> pl.DataFrame:
                 "espn_ppr_rank": ppr_rank_info.get("rank"),
                 "espn_adp": ownership.get("averageDraftPosition"),
                 "espn_percent_owned": ownership.get("percentOwned"),
+                "espn_projected_points": _extract_projected_points(p, season),
             }
         )
 
