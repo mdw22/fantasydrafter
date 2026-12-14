@@ -56,7 +56,13 @@ Age curves and decay rate are assumptions, not calibrated — good candidates fo
 # the 2026 season, even before Week 1 has been played) — projections.py
 # uses `season < CURRENT_SEASON_OVERRIDE`, so this must be one greater
 # than the most recent completed season you want included.
-CURRENT_SEASON_OVERRIDE = 2026
+#
+# Set to 2027 in December 2026. Until nflreadpy rolls over to 2027 (rosters
+# around March, depth charts and consensus in the summer), the 2027 board
+# is a preview: it uses 2026 rosters (players on IR now are dropped), has
+# no rookies, role changes or consensus blend yet, and counts 2026 only
+# through the weeks played so far. Rerun close to the draft.
+CURRENT_SEASON_OVERRIDE = 2027
 
 # ---------------------------------------------------------------------------
 # Projection weighting
@@ -626,9 +632,9 @@ MIN_RES_STREAK_WEEKS = 4
 # formally suspended. 6 games used as a working estimate (the CBA baseline
 # for a first domestic-violence violation) per user direction. Revisit once
 # the league actually rules.
-MANUAL_GAMES_MISSED_OVERRIDES = {
-    "00-0035700": 6,  # Josh Jacobs — Exempt List / expected suspension
-}
+# 2026 entry (Josh Jacobs, 6 games) cleared when the season moved to 2027.
+# Add this year's known suspensions here before the draft.
+MANUAL_GAMES_MISSED_OVERRIDES: dict[str, int] = {}
 
 # The opposite direction of the override above — for a player whose
 # recency-weighted games_played is artificially LOW because of past
@@ -655,9 +661,9 @@ MANUAL_GAMES_MISSED_OVERRIDES = {
 # his projection (128 pts, WR46, negative VBD) despite a genuinely elite
 # per-game rate. Set to 16 here (a healthy full season, one game short of
 # MAX_GAMES as a small hedge) per user direction.
-MANUAL_PROJECTED_GAMES_OVERRIDES = {
-    "00-0039067": 16,  # Rashee Rice — resolved ACL + served suspension, not chronic
-}
+# 2026 entry (Rashee Rice, 16 games) cleared when the season moved to
+# 2027. Add this year's cases here before the draft.
+MANUAL_PROJECTED_GAMES_OVERRIDES: dict[str, int] = {}
 
 
 # ---------------------------------------------------------------------------

@@ -126,7 +126,17 @@ def load_player_teams(current_season: int) -> pl.DataFrame | None:
     have happened so far — it can shift (signings, cuts) right up to your
     actual draft, so it's worth rerunning close to draft day.
     """
-    rosters = nfl.load_rosters(seasons=[current_season])
+    try:
+        rosters = nfl.load_rosters(seasons=[current_season])
+    except ValueError:
+        # nflreadpy refuses a season before its roster year rolls over
+        # (around March). Early offseason prep for next year then uses the
+        # latest rosters; rerun once the new season's rosters exist.
+        print(
+            f"  Warning: no {current_season} rosters yet; using "
+            f"{current_season - 1} rosters for teams and status."
+        )
+        rosters = nfl.load_rosters(seasons=[current_season - 1])
 
     if rosters.height == 0:
         return None

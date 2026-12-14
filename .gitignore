@@ -13,3 +13,7 @@ __pycache__/
 # never commit these. See PROJECTNOTES.md "Auth handling note".
 *.local.json
 espn_credentials*
+
+# League exports (ESPN) and post-season results stay local: this repo is public.
+post_season/data/
+post_season/output/
