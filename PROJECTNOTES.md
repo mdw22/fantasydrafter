@@ -1380,13 +1380,20 @@ Replay (`npm run replay`, `scripts/replay_draft.mjs`; output saved as
 /mnt/project-files/next-season/replay_2026.txt, actual points through
 week 14):
 - Mike's 16 picks: old and new rules recommend the same player at every
-  pick. The draft-day tool never recommended Skattebo: his VBD was
-  negative (board #124), and a multiplier can't lift a negative value.
-  At pick 52 the tool's top pick was Bo Nix. The post-season review's
-  "Robust RB overrode the board" was a guess; the replay disproves it.
-- Mike's picks matched the tool's top recommendation at 2 of 16 picks
-  (Zay Flowers, McLaughlin). The tool kept recommending a QB (Allen at 24,
-  Nix at 52-89) that Mike passed on until Mahomes at 108.
+  pick.
+- Checked against what Mike actually used: the gh-pages deploy from draft
+  day (last push 2026-08-30 16:55 PT) has byte-identical data and JS to
+  the dist snapshot. Every Aug 30 deploy had Skattebo at negative VBD
+  (board #122-124), and the deployed Robust RB code matches the repo. At
+  pick 52 he ranked 76th among available players by the tool's score
+  (17th among RBs); the top pick was Bo Nix, and the best RBs were RJ
+  Harvey and TreVeyon Henderson. Mike remembers the tool recommending
+  Skattebo. Possible explanations: a local build with different data, or
+  the ESPN draft room's list (his consensus rank was about 57).
+- How closely Mike's picks tracked the tool's Robust RB order: #1 at 2
+  picks, top 3 at 5, top 6 at 8. He was on the tool in rounds 1-3 and
+  8-11. The big departures were rounds 4-7 (Skattebo, Kraft, Pollard,
+  Shakir), where the tool kept recommending a QB (Bo Nix), and round 13.
 - Full mock from slot 5 (other teams draft by consensus): identical rosters
   on the draft-day board. On the rebuilt board the new rule swaps a boosted
   WR3/TE2 for Kittle and Meyers (+118 actual pts). Both rules take a second
