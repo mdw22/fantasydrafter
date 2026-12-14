@@ -8,7 +8,7 @@ For each season, builds the model board WITHOUT role adjustments, tags
 each player promoted / demoted / same and moved / stayed, and records
 projection vs. actual. Then, leave-one-season-out: factors fit on the
 other fit seasons are applied to the held-out season and scored
-(Spearman vs. actual, same draftable pool as bin/consensus_backtest.py),
+(Spearman vs. actual, same scoring pool as bin/consensus_backtest.py),
 against no adjustment. Repeated for each shrink strength (how many
 players a cell needs before its factor is trusted halfway).
 
@@ -28,7 +28,7 @@ import polars as pl
 from bin.backtest import load_year_context, build_backtest_projection
 from bin.projection_model import load_season_summary
 from bin.consensus import load_ecr_archive, load_ff_player_ids, preseason_ecr
-from bin.consensus_backtest import POOL_SIZE, load_partial_season_actuals
+from bin.consensus_backtest import load_partial_season_actuals, scoring_pool
 from bin.role_change import apply_role_factors, fit_role_factors
 
 SHRINK_GRID = [5, 10, 20, 40, 80]
@@ -61,12 +61,7 @@ def main(fit_years, holdout_years, holdout_max_week):
             pl.col("actual").fill_null(0.0)
         )
         ecr = preseason_ecr(archive, ids, y)
-        parts = []
-        for pos in POSITIONS:
-            n = POOL_SIZE[pos]
-            parts.append(ecr.filter(pl.col("position") == pos).sort("ecr_position_rank").head(n).select("player_id", "position"))
-            parts.append(m.filter(pl.col("position") == pos).sort("projected_fantasy_points", descending=True).head(n).select("player_id", "position"))
-        data[y] = (m, pl.concat(parts).unique())
+        data[y] = (m, ecr, actual)
         tagged = m.filter(pl.col("role_change").is_not_null())
         print(
             "  tagged:",
@@ -74,13 +69,15 @@ def main(fit_years, holdout_years, holdout_max_week):
         )
 
     rows = []
-    for y, (m, pool) in data.items():
+    for y, (m, ecr, actual) in data.items():
         train = [t for t in fit_years if t != y]
         train_rows = pl.concat([data[t][0] for t in train])
+        variants = {k: apply_role_factors(m.drop("role_change_factor", strict=False), fit_role_factors(train_rows, k)) for k in SHRINK_GRID}
+        pool = scoring_pool(ecr, actual.rename({"actual": "fantasy_points_total"}), m, *variants.values()).filter(
+            pl.col("position").is_in(POSITIONS)
+        )
         rows.append(spearman_by_pos(m, pool).with_columns(pl.lit(y).alias("year"), pl.lit("none").alias("variant")))
-        for k in SHRINK_GRID:
-            f = fit_role_factors(train_rows, k)
-            adj = apply_role_factors(m.drop("role_change_factor", strict=False), f)
+        for k, adj in variants.items():
             rows.append(spearman_by_pos(adj, pool).with_columns(pl.lit(y).alias("year"), pl.lit(f"shrink{k}").alias("variant")))
     res = pl.concat(rows)
 

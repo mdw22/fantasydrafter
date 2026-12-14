@@ -877,6 +877,23 @@ def main(force_recompute: bool = False):
         projections = apply_draft_capital(projections, season_summary, current_season, load_draft_picks())
         print(f"  Added {projections.height - before} drafted rookies.")
 
+        print("Loading preseason depth charts (this season and last)...")
+        from bin.role_change import load_preseason_depth, role_features, apply_role_factors
+
+        depth_now = load_preseason_depth(current_season)
+        depth_prev = load_preseason_depth(current_season - 1)
+
+        print("Projecting QBs as expected starts x points per start...")
+        from bin.qb_model import load_qb_start_points, qb_projection, apply_qb_model
+
+        qb = qb_projection(
+            load_qb_start_points(list(range(current_season - LOOKBACK_SEASONS, current_season))),
+            depth_now,
+            current_season,
+        )
+        projections = apply_qb_model(projections, qb)
+        print(f"  Re-projected {qb.height} QBs with starts history and a depth chart slot.")
+
         print("Loading current team rosters...")
         player_teams = load_player_teams(current_season)
 
@@ -922,15 +939,13 @@ def main(force_recompute: bool = False):
         projections = apply_target_share_adjustment(projections, target_share)
 
         print("Adjusting for team and depth-chart role changes...")
-        from bin.role_change import load_preseason_depth, role_features, apply_role_factors
-
         projections = role_features(
             projections,
             season_summary,
             current_season,
             player_teams,
-            load_preseason_depth(current_season),
-            load_preseason_depth(current_season - 1),
+            depth_now,
+            depth_prev,
         )
         projections = apply_role_factors(projections)
         changed = projections.filter(pl.col("role_change_factor") != 1.0).height

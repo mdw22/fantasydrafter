@@ -7,8 +7,9 @@ bin/backtest.py), pulls that season's real preseason FantasyPros
 consensus, and scores every model/consensus blend weight against what
 actually happened.
 
-Evaluation pool per position: anyone in either the model's or
-consensus's top-N (roughly the players a 14-team draft actually takes).
+Evaluation pool per position: consensus top-N, model top-N and the
+season's actual top-N (roughly the players a 14-team draft takes, plus
+the ones it should have); see scoring_pool.
 A pooled player with no stats that season scored 0 — a missed season is
 real draft-day cost. Metric: Spearman rank correlation between the
 blended projection and actual points, within position. Also reported:
@@ -113,12 +114,29 @@ def _choose(summary: pl.DataFrame, group: str, knob: str) -> pl.DataFrame:
     )
 
 
-def pool_for(model: pl.DataFrame, ecr: pl.DataFrame) -> pl.DataFrame:
+def scoring_pool(ecr: pl.DataFrame, actual: pl.DataFrame, *models: pl.DataFrame) -> pl.DataFrame:
+    """
+    The players each season is scored on, per position: consensus
+    top-N, that season's actual top-N, and each model's top-N (N =
+    POOL_SIZE). Symmetric on purpose: each predictor's own high picks are
+    in (so its misses count against it), and so are the breakouts both
+    missed. When comparing variants, pass every variant's model so they
+    are all graded on the same players.
+
+    History: step 1-3 used consensus + model top-N only (no actual
+    top-N); a short-lived consensus + actual only version dropped the
+    model's own misses and flattered it. See PROJECTNOTES.md step 4.
+    """
     parts = []
     for pos, n in POOL_SIZE.items():
-        m = model.filter(pl.col("position") == pos).sort("projected_fantasy_points", descending=True).head(n)
-        e = ecr.filter(pl.col("position") == pos).sort("ecr_position_rank").head(n)
-        parts += [m.select("player_id", "position"), e.select("player_id", "position")]
+        parts.append(ecr.filter(pl.col("position") == pos).sort("ecr_position_rank").head(n).select("player_id", "position"))
+        parts.append(
+            actual.filter(pl.col("position") == pos).sort("fantasy_points_total", descending=True).head(n).select("player_id", "position")
+        )
+        for m in models:
+            parts.append(
+                m.filter(pl.col("position") == pos).sort("projected_fantasy_points", descending=True).head(n).select("player_id", "position")
+            )
     return pl.concat(parts).unique()
 
 
@@ -161,7 +179,7 @@ def main(fit_years: list[int], holdout_years: list[int], holdout_max_week: int):
         calib_years = [s for s in fit_years if s != y]
         curve = build_points_curve({s: ecr_by_year[s] for s in calib_years}, calib_actuals)
         cons = attach_consensus(ecr_by_year[y], curve)
-        prepared[y] = (model, cons, pool_for(model, cons))
+        prepared[y] = (model, cons, scoring_pool(cons, actuals[y], model))
 
     def run(weights: dict, rookie_weight: float, label: dict) -> list[pl.DataFrame]:
         out = []

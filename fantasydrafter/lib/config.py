@@ -394,53 +394,50 @@ CONSENSUS_SNAPSHOT_CUTOFF = "09-05"
 # Weight on the MODEL's projection per position (1.0 = model only,
 # 0.0 = consensus only). Set by bin/consensus_backtest.py: fit on
 # 2021-2025 with leave-one-season-out consensus calibration, scored by
-# Spearman rank correlation vs. actual points over each position's
-# draftable pool (model top-N + consensus top-N; a missed season counts
-# as 0). Among weights within 0.005 of the best mean, the one with the
-# best worst season wins. 2026 (through week 15) was held out and not
-# used to choose.
+# Spearman rank correlation vs. actual points. Scoring pool per position
+# (consensus_backtest.scoring_pool): consensus top-N + model top-N +
+# that season's actual top-N; a missed season counts as 0. Among
+# weights within 0.005 of the best mean, the one with the best worst
+# season wins. 2026 (through week 15) was held out and not used to
+# choose. Rookies use CONSENSUS_ROOKIE_MODEL_WEIGHT below instead.
 #
-# Last run: Dec 2026, after step 3 (team/role-change factors).
-# Rookies use CONSENSUS_ROOKIE_MODEL_WEIGHT below instead.
+# Last run: Dec 2026, after step 4 (QB starts model), and the first run
+# with the actual top-N in the pool (steps 1-3 left out breakouts that
+# both sources missed, so their scores aren't comparable to these).
 #
 #   pos  chosen  fit mean: model only -> chosen   2026 holdout: model only -> chosen
-#   QB   0.1     0.40 -> 0.53                     0.35 -> 0.29
-#   RB   0.0     0.58 -> 0.68                     0.61 -> 0.69
-#   WR   0.3     0.61 -> 0.66                     0.53 -> 0.64
-#   TE   0.1     0.43 -> 0.51                     0.31 -> 0.63
-#   K    0.6     0.35 -> 0.43                     0.11 -> -0.10 (K is mostly noise)
-#   DEF  0.0     0.10 -> 0.29                     0.34 -> 0.36 (DEF is mostly noise)
-#
-# Note the scoring pool includes the model's own top-N, so when the
-# model changes, the consensus-only score moves too (QB consensus-only
-# was 0.58 after step 2, 0.53 now): compare weights within a run, not
-# scores across runs.
+#   QB   0.1     0.38 -> 0.46                     0.30 -> 0.29
+#   RB   0.0     0.53 -> 0.63                     0.61 -> 0.69
+#   WR   0.2     0.53 -> 0.58                     0.48 -> 0.58
+#   TE   0.1     0.34 -> 0.41                     0.20 -> 0.44
+#   K    0.7     ~0 either way (noise: K and DEF have no real signal on
+#   DEF  0.0     this pool; leave them near consensus/neutral)
 #
 # History: step 1 chose QB 0 / RB 0 / WR 0.4 / TE 0.4 / K 0.6 / DEF 0;
-# step 2 the same but TE 0.0. Every change since has been within the
-# noise band.
+# steps 2-3 moved only within the noise band.
 #
 # Read plainly: consensus out-ranks the model alone at every position;
-# the model only adds something on top of it at WR (and maybe K).
-# Rerun after each model improvement: a better model should earn weight
-# back. Rerun: python -m bin.consensus_backtest --holdout-years <season
-# in progress> --holdout-max-week <week>
+# the model adds a little on top at WR, QB and TE. Rerun after each
+# model improvement: a better model should earn weight back. Rerun:
+# python -m bin.consensus_backtest --holdout-years <season in progress>
+# --holdout-max-week <week>
 CONSENSUS_MODEL_WEIGHTS = {
     "QB": 0.1,
     "RB": 0.0,
-    "WR": 0.3,
+    "WR": 0.2,
     "TE": 0.1,
-    "K": 0.6,
+    "K": 0.7,
     "DEF": 0.0,
 }
 
 # Model weight for ROOKIES (whose model number is only a draft-slot
 # guess from bin/draft_capital.py), used instead of their position's
 # weight above. Set by bin/consensus_backtest.py's second pass (Dec
-# 2026): every step toward the draft-slot number made the board worse
-# (mean Spearman over QB/RB/WR/TE 0.606 at 0.0 down to 0.587 at 1.0;
-# 2026 holdout 0.574 -> 0.551). Consensus knows landing spot, depth
-# chart and camp news that draft slot alone doesn't. The draft-capital
+# 2026, rerun in step 4): every step toward the draft-slot number made
+# the board worse (mean Spearman over QB/RB/WR/TE 0.517 at 0.0 down to
+# 0.505 at 1.0; step 2's pool gave 0.606 -> 0.587, same direction).
+# Consensus knows landing spot, depth chart and camp news that draft
+# slot alone doesn't. The draft-capital
 # number still matters for rookies consensus doesn't rank, and for a
 # model-only board if consensus can't be downloaded.
 CONSENSUS_ROOKIE_MODEL_WEIGHT = 0.0
@@ -476,6 +473,9 @@ DRAFT_CAPITAL_CLASSES = 12
 # Same run, adding draft-capital rookies at all (vs. leaving them off):
 #   RB 0.51 -> 0.59, WR 0.56 -> 0.65, TE 0.44 -> 0.53, QB 0.45 -> 0.50,
 #   first/second-year players only 0.31 -> 0.57.
+# Rerun in step 4 on the scoring pool that includes actual top-N: same
+# picture (RB 0.50 -> 0.58, WR 0.50 -> 0.59, TE 0.37 -> 0.45; shrink
+# 0-8 within 0.003 of each other).
 SECOND_YEAR_SHRINK_GAMES = 4
 
 
@@ -501,12 +501,16 @@ DEPTH_SNAPSHOT_CUTOFF = "09-05"
 #   2026 holdout: 0.565 -> 0.592 (QB 0.59 -> 0.63, WR 0.66 -> 0.70)
 # Shrink 5 scored about the same (0.656); 10 is the steadier choice for
 # cells with under 20 players (e.g. QB promoted+moved has 9).
+# Rerun in step 4 (QB starts model on, pool with actual top-N): 0.603 ->
+# 0.619, 2026 holdout 0.534 -> 0.560.
 ROLE_CHANGE_FACTORS = {
-    "QB|promoted|stayed": 1.49,
-    "QB|promoted|moved": 1.182,
-    "QB|demoted|stayed": 0.725,
-    "QB|demoted|moved": 0.667,
-    "QB|same|moved": 0.818,
+    # QB rows refit after step 4's starts model (which already knows the
+    # depth chart slot): promoted+stayed was 1.49, promoted+moved 1.18.
+    "QB|promoted|stayed": 1.254,
+    "QB|promoted|moved": 0.953,
+    "QB|demoted|stayed": 0.826,
+    "QB|demoted|moved": 0.79,
+    "QB|same|moved": 0.816,
     "RB|promoted|stayed": 1.172,
     "RB|promoted|moved": 0.972,
     "RB|demoted|stayed": 0.749,
@@ -523,6 +527,37 @@ ROLE_CHANGE_FACTORS = {
     "TE|demoted|moved": 0.735,
     "TE|same|moved": 0.99,
 }
+
+
+# ---------------------------------------------------------------------------
+# QB model: expected starts x points per start (bin/qb_model.py)
+# ---------------------------------------------------------------------------
+#
+# bin/qb_backtest.py (Dec 2026), QB Spearman, mean over 2021-2025
+# (season totals / points per start for QBs with 6+ starts):
+#   general model alone            0.527 / 0.473  (worst season 0.428)
+#   starts model alone, decay 0.8  0.553 / 0.535  (worst 0.412)
+#   50/50 mix, decay 0.8           0.575 / 0.535  (worst 0.450)
+#   2026 holdout: general 0.577, starts alone 0.515, mix 0.554
+# The mix is the steadiest. With the QB role-change factors refit on
+# top of it (see ROLE_CHANGE_FACTORS), the full current config vs. the
+# general model, on the final scoring pool (consensus + actual + every
+# variant's top-28): season 0.506 -> 0.571 (worst 0.410 -> 0.419),
+# per start 0.473 -> 0.535; 2026 holdout 0.607 -> 0.629 (per start
+# 0.426 -> 0.408). (The numbers above came from an earlier pool; their
+# ordering held.) Decay 0.4-0.8 all scored the same on
+# season totals; 0.8 had the best worst season.
+#
+# Weight on the starts model vs. the general model for QBs.
+QB_MODEL_MIX = 0.5
+
+# Recency decay for QB points per start (weight = decay ** seasons_ago).
+QB_START_DECAY = 0.8
+
+# Expected starts by preseason depth chart slot (3 = third or lower):
+# average starts QBs in that slot actually made, 2021-2025 (160 / 153 /
+# 61 QB-seasons).
+QB_EXPECTED_STARTS = {1: 13.2, 2: 2.4, 3: 1.6}
 
 
 # ---------------------------------------------------------------------------

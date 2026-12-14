@@ -62,7 +62,8 @@ from lib.config import (
 )
 from bin.draft_capital import apply_draft_capital
 from bin.role_change import role_features, apply_role_factors
-from lib.config import ROLE_CHANGE_FACTORS
+from lib.config import ROLE_CHANGE_FACTORS, QB_START_DECAY, QB_EXPECTED_STARTS, QB_MODEL_MIX
+from bin.qb_model import qb_projection, apply_qb_model
 
 POSITIONS = ["QB", "RB", "WR", "TE"]
 
@@ -91,12 +92,14 @@ def load_year_context(season_summary: pl.DataFrame, year: int) -> dict:
     """
     from bin.draft_capital import load_draft_picks
     from bin.role_change import load_preseason_depth
+    from bin.qb_model import load_qb_start_points
 
     player_teams = load_player_teams(year)
     return {
         "draft_picks": load_draft_picks(),
         "depth_now": load_preseason_depth(year),
         "depth_prev": load_preseason_depth(year - 1),
+        "qb_start_points": load_qb_start_points(list(range(year - LOOKBACK_SEASONS, year))),
         "ages": load_player_ages(year),
         "player_teams": player_teams,
         "rostered_ids": None if player_teams is None else set(player_teams["player_id"].to_list()),
@@ -121,6 +124,10 @@ def build_backtest_projection(
     second_year_shrink_games: float = SECOND_YEAR_SHRINK_GAMES,
     add_rookies: bool = True,
     role_factors: dict | None = None,
+    qb_model: bool = True,
+    qb_decay: float = QB_START_DECAY,
+    qb_expected_starts: dict | None = None,
+    qb_mix: float | None = None,
     verbose: bool = True,
 ) -> pl.DataFrame:
     """
@@ -149,6 +156,15 @@ def build_backtest_projection(
         shrink_games=second_year_shrink_games,
         add_rookies=add_rookies,
     )
+    if qb_model:
+        qb = qb_projection(
+            year_context["qb_start_points"],
+            year_context["depth_now"],
+            year,
+            decay=qb_decay,
+            expected_starts=QB_EXPECTED_STARTS if qb_expected_starts is None else qb_expected_starts,
+        )
+        projections = apply_qb_model(projections, qb, QB_MODEL_MIX if qb_mix is None else qb_mix)
     projections = apply_age_adjustment(projections, year_context["ages"], age_curves, age_trend_dampening)
 
     rostered_ids = year_context["rostered_ids"]
