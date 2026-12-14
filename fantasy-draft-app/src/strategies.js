@@ -121,16 +121,21 @@ export function crossPositionValue(player) {
 // Despite the name, this also enforces a WR floor and (via
 // MAX_ROSTER_COUNTS above) QB/TE caps — the full set of roster-
 // construction guardrails discussed with the user, not just an RB boost.
+//
+// Reworked for 2027 (plan step 5) after the 2026 draft, where the 1.35x
+// boost pushed Skattebo (board #124) up to
+// pick 52. Now, per Mike's decision:
+//   - smaller boost (ROBUST_BOOST_MULTIPLIER),
+//   - the boost can lift a player at most ROBUST_MAX_LIFT_SPOTS (about one
+//     round) above where his raw value ranks among available players,
+//   - no boost at all if consensus says he likely lasts to your next pick
+//     (probAvailableAt >= LIKELY_AVAILABLE_THRESHOLD) — no need to reach.
+// The 2026 replay (scripts/replay_draft.mjs) compares old and new rules.
 
 const BOOST_TAPER_START_ROUND = 6; // tunable — start softening either boost here, shared by both
-
-// Per-position "keep boosting until you have at least this many" floors.
-// WR mirrors RB's target count and multiplier by default since no separate
-// magnitude was specified — independently tunable here if that changes.
-const POSITION_FLOORS = {
-  RB: { targetCount: 3, multiplier: 1.35 }, // tunable — minimum RBs "robust" wants, and how hard to prioritize them
-  WR: { targetCount: 3, multiplier: 1.35 }, // tunable — minimum WRs "robust" wants, and how hard to prioritize them
-};
+export const ROBUST_BOOST_MULTIPLIER = 1.2;
+export const ROBUST_MAX_LIFT_SPOTS = 14;
+const ROBUST_TARGET_COUNTS = { RB: 3, WR: 3 }; // keep boosting until you have this many
 
 function taperedMultiplier(baseMultiplier, currentRound) {
   if (currentRound <= BOOST_TAPER_START_ROUND) return baseMultiplier;
@@ -141,14 +146,93 @@ function taperedMultiplier(baseMultiplier, currentRound) {
   return Math.max(1.0, baseMultiplier - 0.1 * roundsPastTaper);
 }
 
-function robustRBScore(player, rosterCounts, currentRound) {
-  const floor = POSITION_FLOORS[player.position];
-  // QB/TE/K/DEF: no boost, just the MAX_ROSTER_COUNTS cap above (and,
-  // for K/DEF, the late-round push via crossPositionValue).
-  if (!floor) return crossPositionValue(player);
-  if ((rosterCounts[player.position] ?? 0) >= floor.targetCount) return player.vbd;
+// Context shared by every player's score at one draft state:
+//   availableValues: crossPositionValue of every available player, sorted
+//     high to low (for the lift cap),
+//   nextPick: your next overall pick after the current one, or null when
+//     unknown (pick slot not set) — then the "lasts" check is skipped.
+export function buildScoreContext(available, nextPick = null) {
+  const availableValues = available.map(crossPositionValue).sort((a, b) => b - a);
+  return { availableValues, nextPick };
+}
 
-  return player.vbd * taperedMultiplier(floor.multiplier, currentRound);
+// Highest value the boost may lift a player to: the value of whoever
+// ranks maxLift spots above him among available players.
+function liftCap(value, availableValues, maxLift) {
+  if (!availableValues || !Number.isFinite(maxLift)) return Infinity;
+  // Index of the first available player at or below this value = his rank.
+  let lo = 0;
+  let hi = availableValues.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (availableValues[mid] > value) lo = mid + 1;
+    else hi = mid;
+  }
+  const target = lo - maxLift;
+  if (target <= 0) return Infinity;
+  return availableValues[target];
+}
+
+export function makeRobustRB({
+  multiplier = ROBUST_BOOST_MULTIPLIER,
+  maxLift = ROBUST_MAX_LIFT_SPOTS,
+  skipIfLasts = true,
+} = {}) {
+  return function robustRBScore(player, rosterCounts, currentRound, ctx = {}) {
+    const target = ROBUST_TARGET_COUNTS[player.position];
+    // QB/TE/K/DEF: no boost, just the MAX_ROSTER_COUNTS cap above (and,
+    // for K/DEF, the late-round push via crossPositionValue).
+    if (!target) return crossPositionValue(player);
+    if ((rosterCounts[player.position] ?? 0) >= target) return player.vbd;
+    if (player.vbd <= 0) return player.vbd; // a multiplier would push a negative value further down
+
+    if (skipIfLasts && ctx.nextPick) {
+      const p = probAvailableAt(player, ctx.nextPick);
+      if (p !== null && p >= LIKELY_AVAILABLE_THRESHOLD) return player.vbd;
+    }
+
+    const boosted = player.vbd * taperedMultiplier(multiplier, currentRound);
+    return Math.min(boosted, liftCap(player.vbd, ctx.availableValues, maxLift));
+  };
+}
+
+// The 2026 draft-day rule, kept for the replay and for comparison.
+export const robustRB2026 = makeRobustRB({ multiplier: 1.35, maxLift: Infinity, skipIfLasts: false });
+
+// --- Tier-cliff alert (QB/TE) ---
+// One-QB/one-TE leagues punish waiting only when a tier is about to run
+// out. Flags the position when you have none yet, the best tier still on
+// the board likely empties before your next pick, and the drop to the next
+// tier is at least TIER_CLIFF_MIN_DROP points of VBD. Quiet in round 1
+// (currentPick <= TEAM_COUNT), when nobody should be reaching for a QB/TE.
+export const TIER_CLIFF_POSITIONS = ["QB", "TE"];
+export const TIER_CLIFF_MIN_DROP = 15;
+const TIER_CLIFF_GONE_PROB = 0.5;
+
+export function tierCliffAlerts(available, rosterCounts, nextPick, currentPick = Infinity) {
+  if (!nextPick || currentPick <= TEAM_COUNT) return [];
+  const alerts = [];
+  for (const pos of TIER_CLIFF_POSITIONS) {
+    if ((rosterCounts[pos] ?? 0) > 0) continue;
+    const atPos = available.filter((p) => p.position === pos).sort((a, b) => b.vbd - a.vbd);
+    if (atPos.length < 2) continue;
+    const topTier = atPos[0].tier;
+    const inTier = atPos.filter((p) => p.tier === topTier);
+    const below = atPos.find((p) => p.tier !== topTier);
+    if (!below) continue;
+    const drop = inTier[0].vbd - below.vbd;
+    if (drop < TIER_CLIFF_MIN_DROP) continue;
+    // Chance at least one tier player is still there = 1 - P(all gone).
+    let allGone = 1;
+    for (const p of inTier) {
+      const avail = probAvailableAt(p, nextPick);
+      allGone *= avail === null ? 0.5 : 1 - avail;
+    }
+    if (allGone >= TIER_CLIFF_GONE_PROB) {
+      alerts.push({ position: pos, tier: topTier, players: inTier, drop, probAllGone: allGone });
+    }
+  }
+  return alerts;
 }
 
 // --- Hero RB ---
@@ -158,7 +242,7 @@ function robustRBScore(player, rosterCounts, currentRound) {
 // RB returns to neutral/raw VBD late for cheap depth and handcuffs.
 
 const TARGET_HERO_RB_COUNT = 1;
-const HERO_RB_BOOST_MULTIPLIER = 1.45; // higher than Robust RB's 1.35 — missing the one hero RB is this strategy's single biggest risk
+const HERO_RB_BOOST_MULTIPLIER = 1.45; // higher than Robust RB's old 1.35 — missing the one hero RB is this strategy's single biggest risk
 const HERO_RB_MIN_TIER = 2; // quality floor — only an elite/near-elite RB qualifies as "the hero pick"; a mediocre RB1 shouldn't get boosted into looking like a priority
 
 const RB_SUPPRESSION_MULTIPLIER = 0.7; // actively discourage RB #2+ during the pivot window — the strategy working as intended, not a bug, so no quality floor here
@@ -168,7 +252,7 @@ const WR_PIVOT_BOOST_MULTIPLIER = 1.3; // slightly stronger than Robust RB's WR 
 const TE_PIVOT_BOOST_MULTIPLIER = 1.1; // smaller than WR's — real Hero RB builds lean WR much harder than TE
 const MAX_TIER_FOR_BOOST = 4; // quality floor for the WR/TE pivot boost — reuses Robust RB's established value
 
-function heroRBScore(player, rosterCounts, currentRound) {
+function heroRBScore(player, rosterCounts, currentRound, _ctx) {
   const rbCount = rosterCounts.RB ?? 0;
   const inPivotWindow = rbCount >= TARGET_HERO_RB_COUNT && currentRound <= RB_SUPPRESSION_END_ROUND;
 
@@ -191,7 +275,7 @@ function heroRBScore(player, rosterCounts, currentRound) {
 }
 
 export const STRATEGIES = {
-  robustRB: { label: "Robust RB", score: robustRBScore },
+  robustRB: { label: "Robust RB", score: makeRobustRB() },
   heroRB: { label: "Hero RB", score: heroRBScore },
 };
 

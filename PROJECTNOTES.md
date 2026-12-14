@@ -1360,6 +1360,49 @@ Results (Spearman vs. actual, LOSO 2021-2025, 2026 holdout through wk 15):
   TE 0.1, K 0.7, DEF 0; rookie weight still 0. Consensus still beats the
   model alone at every position.
 
+## 2027 prep, step 5: Robust RB capped and ADP-aware, QB/TE tier-cliff alert, 2026 replay (Dec 2026)
+
+Rule changes (`fantasy-draft-app/src/strategies.js`, per Mike's decision):
+- Robust RB boost 1.35x -> 1.2x (`ROBUST_BOOST_MULTIPLIER`), RB and WR floors.
+- The boost can lift a player at most 14 spots (`ROBUST_MAX_LIFT_SPOTS`)
+  above his raw-value rank among available players.
+- No boost if consensus says he likely lasts to your next pick
+  (`probAvailableAt >= LIKELY_AVAILABLE_THRESHOLD`).
+- No boost on a negative VBD (multiplying pushed it further down).
+- Strategy score functions now take a 4th `ctx` argument
+  (`buildScoreContext(available, nextPick)`). `robustRB2026` keeps the
+  old rule for comparison.
+- `tierCliffAlerts`: for QB/TE when you have none, warns if the best tier
+  left likely empties before your next pick and the next tier is at least
+  15 VBD lower. Silent in round 1. Shown under the recommendation.
+
+Replay (`npm run replay`, `scripts/replay_draft.mjs`; output saved as
+/mnt/project-files/next-season/replay_2026.txt, actual points through
+week 14):
+- Mike's 16 picks: old and new rules recommend the same player at every
+  pick.
+- Checked against what Mike actually used: the gh-pages deploy from draft
+  day (last push 2026-08-30 16:55 PT) has byte-identical data and JS to
+  the dist snapshot. Every Aug 30 deploy had Skattebo at negative VBD
+  (board #122-124), and the deployed Robust RB code matches the repo. At
+  pick 52 he ranked 76th among available players by the tool's score
+  (17th among RBs); the top pick was Bo Nix, and the best RBs were RJ
+  Harvey and TreVeyon Henderson. Mike remembers the tool recommending
+  Skattebo. Possible explanations: a local build with different data, or
+  the ESPN draft room's list (his consensus rank was about 57).
+- How closely Mike's picks tracked the tool's Robust RB order: #1 at 2
+  picks, top 3 at 5, top 6 at 8. He was on the tool in rounds 1-3 and
+  8-11. The big departures were rounds 4-7 (Skattebo, Kraft, Pollard,
+  Shakir), where the tool kept recommending a QB (Bo Nix), and round 13.
+- Full mock from slot 5 (other teams draft by consensus): identical rosters
+  on the draft-day board. On the rebuilt board the new rule swaps a boosted
+  WR3/TE2 for Kittle and Meyers (+118 actual pts). Both rules take a second
+  QB in rounds 3-4 in the mocks; see the open question below.
+- Open question: with one QB and one TE slot, a backup QB/TE still scores
+  its full starter VBD, so mocks spend a round 3-5 pick on QB2.
+
+JS tests: `npm test` (node --test, `src/strategies.test.mjs`).
+
 ## Where things stand (session handoff)
 
 Everything below is committed and pushed to `main` — working tree clean,
