@@ -1329,6 +1329,37 @@ Gotchas:
 - Team codes differ by source (LA/LAR, JAX/JAC, ARI/AZ); compared
   after normalizing.
 
+## 2027 prep, step 4: QB projections as starts x points per start (Dec 2026)
+
+Problem: the 2026 post-season review found QB projections had near-zero
+correlation with results. The general model mixes in seasons where a QB
+was a backup or hurt, and treats every season's total the same way.
+
+What changed:
+- `bin/qb_model.py`: points per start come from games each QB actually
+  started (schedules `home_qb_id`/`away_qb_id` joined to weekly points),
+  recency-weighted with `QB_START_DECAY` (0.8, slower than the general
+  0.4). Expected starts come from the preseason depth slot
+  (`QB_EXPECTED_STARTS`, fit from 2021-2025: starter 13.2, QB2 2.4,
+  QB3 1.6). The result is mixed 50/50 with the general model
+  (`QB_MODEL_MIX`). QBs with no starts history keep the general model.
+- QB `ROLE_CHANGE_FACTORS` refit on top of the QB model.
+- `bin/qb_backtest.py`: compares the general model, starts-only at
+  several decays, and the mix; scores season totals and points per start.
+- Backtest scoring pool changed in every backtest: the players scored are
+  now consensus top-N + actual top-N + each variant model's top-N
+  (`scoring_pool` in `bin/consensus_backtest.py`). Before, the pool came
+  from one side only, so a model that ranked a breakout low was never
+  penalized for it, and scores from different steps did not compare.
+  All earlier backtests were rerun; config comments list the new numbers.
+
+Results (Spearman vs. actual, LOSO 2021-2025, 2026 holdout through wk 15):
+- QB season: general model 0.506 -> current 0.571 (2026: 0.607 -> 0.629).
+- QB per start: 0.473 -> 0.535 (2026: 0.426 -> 0.408, the one miss).
+- Consensus blend weights refit on the new pool: QB 0.1, RB 0, WR 0.2,
+  TE 0.1, K 0.7, DEF 0; rookie weight still 0. Consensus still beats the
+  model alone at every position.
+
 ## Where things stand (session handoff)
 
 Everything below is committed and pushed to `main` — working tree clean,

@@ -5,8 +5,8 @@ Checks bin/draft_capital.py against past seasons and picks
 SECOND_YEAR_SHRINK_GAMES.
 
 For each season it builds the MODEL-ONLY board (no consensus blend) three
-ways and scores each against actual points, on the same draftable pool
-bin/consensus_backtest.py uses (model top-N + consensus top-N, missed
+ways and scores each against actual points, on the same scoring pool
+bin/consensus_backtest.py uses (consensus top-N + actual top-N, missed
 season = 0):
   - before: no draft-capital step at all (rookies absent, as in 2026)
   - rookies only: rookies added, no second-year shrink
@@ -28,7 +28,7 @@ import polars as pl
 from bin.backtest import load_year_context, build_backtest_projection
 from bin.projection_model import load_season_summary
 from bin.consensus import load_ecr_archive, load_ff_player_ids, preseason_ecr
-from bin.consensus_backtest import POOL_SIZE, load_partial_season_actuals
+from bin.consensus_backtest import load_partial_season_actuals, scoring_pool
 
 SHRINK_GRID = [0, 4, 8, 12, 17, 25, 40]
 POSITIONS = ["QB", "RB", "WR", "TE"]
@@ -80,18 +80,7 @@ def main(fit_years, holdout_years, holdout_max_week):
             variants[f"rookies+shrink{s}"] = dict(add_rookies=True, second_year_shrink_games=s)
         models = {k: build_backtest_projection(ss, y, ctx, verbose=False, **v) for k, v in variants.items()}
 
-        # One fixed pool per season so every variant is graded on the same
-        # players: consensus top-N plus the top-N of ANY variant.
-        parts = []
-        for pos, n in POOL_SIZE.items():
-            if pos not in POSITIONS:
-                continue
-            parts.append(ecr.filter(pl.col("position") == pos).sort("ecr_position_rank").head(n).select("player_id", "position"))
-            for m in models.values():
-                parts.append(
-                    m.filter(pl.col("position") == pos).sort("projected_fantasy_points", descending=True).head(n).select("player_id", "position")
-                )
-        pool = pl.concat(parts).unique()
+        pool = scoring_pool(ecr, actual, *models.values()).filter(pl.col("position").is_in(POSITIONS))
 
         for name, m in models.items():
             rows.append(score(m, pool, actual, young_ids).with_columns(pl.lit(y).alias("year"), pl.lit(name).alias("variant")))
