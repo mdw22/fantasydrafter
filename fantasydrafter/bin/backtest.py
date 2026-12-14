@@ -58,7 +58,9 @@ from lib.config import (
     TEAM_OFFENSE_ADJUSTMENT_STRENGTH,
     QB_RUSHING_EMPHASIS_STRENGTH,
     TARGET_SHARE_ADJUSTMENT_STRENGTH,
+    SECOND_YEAR_SHRINK_GAMES,
 )
+from bin.draft_capital import apply_draft_capital
 
 POSITIONS = ["QB", "RB", "WR", "TE"]
 
@@ -85,8 +87,11 @@ def load_year_context(season_summary: pl.DataFrame, year: int) -> dict:
     recomputed fresh in build_backtest_projection instead of being
     cached here.
     """
+    from bin.draft_capital import load_draft_picks
+
     player_teams = load_player_teams(year)
     return {
+        "draft_picks": load_draft_picks(),
         "ages": load_player_ages(year),
         "player_teams": player_teams,
         "rostered_ids": None if player_teams is None else set(player_teams["player_id"].to_list()),
@@ -108,6 +113,8 @@ def build_backtest_projection(
     team_offense_adjustment_strength: float = TEAM_OFFENSE_ADJUSTMENT_STRENGTH,
     qb_rushing_emphasis_strength: float = QB_RUSHING_EMPHASIS_STRENGTH,
     target_share_adjustment_strength: float = TARGET_SHARE_ADJUSTMENT_STRENGTH,
+    second_year_shrink_games: float = SECOND_YEAR_SHRINK_GAMES,
+    add_rookies: bool = True,
     verbose: bool = True,
 ) -> pl.DataFrame:
     """
@@ -128,6 +135,14 @@ def build_backtest_projection(
     each call.
     """
     projections = recency_weighted_projection(season_summary, year, lookback_seasons, decay)
+    projections = apply_draft_capital(
+        projections,
+        season_summary,
+        year,
+        year_context["draft_picks"],
+        shrink_games=second_year_shrink_games,
+        add_rookies=add_rookies,
+    )
     projections = apply_age_adjustment(projections, year_context["ages"], age_curves, age_trend_dampening)
 
     rostered_ids = year_context["rostered_ids"]

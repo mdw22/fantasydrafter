@@ -1259,6 +1259,40 @@ Gotchas hit:
   Mkt" and hourglass badges make that visible at draft time; the Robust
   RB rework is where the strategy should start using it.
 
+## 2027 prep, step 2: draft capital for rookies and second-year players (Dec 2026)
+
+`bin/draft_capital.py` fits "points scored in NFL season k by the player
+taken at overall pick N" per position (k = 1, 2; 12 past classes;
+`a + b*log(pick) + c*pick`; only classes whose season k was complete
+before the season being projected). Rookies get the season-1 value and
+then go through the same team-offense / target-share / age steps as
+everyone else. Last year's class gets pulled toward the season-2 value:
+`(G * own + S * prior) / (G + S)`, G = games played, S =
+`SECOND_YEAR_SHRINK_GAMES` = 4. The same step runs in
+`bin/backtest.py`'s `build_backtest_projection`, so every backtest and
+grid search now includes it.
+
+`bin/rookie_backtest.py` (model only, no consensus, fit 2021-2025):
+adding rookies moved RB 0.51 -> 0.59, WR 0.56 -> 0.65, TE 0.44 -> 0.53,
+QB 0.45 -> 0.50, and first/second-year players alone 0.31 -> 0.57.
+Shrink 4 was best on the fit years; 2026 holdout preferred 12.
+
+On the blended board the effect is small. `bin/consensus_backtest.py`
+now has a second pass for a separate rookie weight
+(`CONSENSUS_ROOKIE_MODEL_WEIGHT`), and it chose 0.0: every step toward
+the draft-slot number lowered accuracy (0.606 -> 0.587 fit, 0.574 ->
+0.551 on 2026). Consensus already knows landing spot and camp news.
+Position weights came out the same as step 1 except TE 0.4 -> 0.0
+(within noise both times). What step 2 buys on draft day: a better
+model wherever it's blended (WR), projections for drafted rookies
+consensus doesn't rank, and a much better fallback board if consensus
+can't be downloaded.
+
+Gotcha: running the 2026 board now (December) applies December roster
+status, so rookies who got hurt this season (Jeremiyah Love) drop off.
+That only happens when re-running a past season; in August there's no
+current-season status yet.
+
 ## Where things stand (session handoff)
 
 Everything below is committed and pushed to `main` — working tree clean,

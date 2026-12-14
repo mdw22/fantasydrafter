@@ -41,6 +41,7 @@ from lib.config import (
     CONSENSUS_SNAPSHOT_CUTOFF,
     CONSENSUS_MODEL_WEIGHTS,
     CONSENSUS_CALIBRATION_MAX_RANK,
+    CONSENSUS_ROOKIE_MODEL_WEIGHT,
 )
 
 CHEATSHEET_PAGE = "/nfl/rankings/ppr-cheatsheets.php"
@@ -256,6 +257,7 @@ def blend_projections(
     weights: dict[str, float] = CONSENSUS_MODEL_WEIGHTS,
     add_missing: bool = True,
     never_add: set | None = None,
+    rookie_weight: float = CONSENSUS_ROOKIE_MODEL_WEIGHT,
 ) -> pl.DataFrame:
     """
     Joins consensus onto the model's projections and replaces
@@ -268,6 +270,11 @@ def blend_projections(
     model columns are null. never_add: player_ids to keep off the board
     even if consensus ranks them (players the pipeline already excluded,
     e.g. out for the season per roster status).
+
+    rookie_weight: model weight for rookies (is_rookie, from
+    bin/draft_capital.py) instead of their position's weight. A
+    draft-slot guess and a position's veteran model aren't the same
+    quality of signal, so they're backtested separately.
     """
     if consensus.height == 0:
         return projections.with_columns(
@@ -291,6 +298,8 @@ def blend_projections(
         merged = pl.concat([merged, missing], how="diagonal_relaxed")
 
     w = pl.col("position").replace_strict(weights, default=1.0, return_dtype=pl.Float64)
+    if "is_rookie" in merged.columns:
+        w = pl.when(pl.col("is_rookie").fill_null(False)).then(pl.lit(rookie_weight)).otherwise(w)
     model = pl.col("model_projected_fantasy_points")
     cons = pl.col("ecr_implied_points")
 

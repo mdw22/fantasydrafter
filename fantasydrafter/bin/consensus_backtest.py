@@ -96,6 +96,23 @@ def evaluate(blended: pl.DataFrame, pool_ids: pl.DataFrame, actuals: pl.DataFram
     )
 
 
+def _choose(summary: pl.DataFrame, group: str, knob: str) -> pl.DataFrame:
+    """Differences under NOISE_BAND in mean Spearman are noise at 5
+    seasons. Among values that close to the best, take the one whose
+    worst season was least bad (steadier beats luckier)."""
+    top = summary.group_by(group).agg(pl.col("mean_spearman").max().alias("_best"))
+    return (
+        summary.join(top, on=group)
+        .filter(pl.col("mean_spearman") >= pl.col("_best") - NOISE_BAND)
+        .sort("worst_year", descending=True)
+        .group_by(group)
+        .first()
+        .drop("_best")
+        .sort(group)
+        .select(group, knob, "mean_spearman", "worst_year")
+    )
+
+
 def pool_for(model: pl.DataFrame, ecr: pl.DataFrame) -> pl.DataFrame:
     parts = []
     for pos, n in POOL_SIZE.items():
@@ -130,7 +147,7 @@ def main(fit_years: list[int], holdout_years: list[int], holdout_max_week: int):
         [actuals[y].select("player_id", "position", "season", "fantasy_points_total") for y in fit_years]
     )
 
-    results = []
+    prepared = {}
     for y in all_years:
         print(f"\n== {y} ==")
         ctx = load_year_context(season_summary, y)
@@ -144,16 +161,23 @@ def main(fit_years: list[int], holdout_years: list[int], holdout_max_week: int):
         calib_years = [s for s in fit_years if s != y]
         curve = build_points_curve({s: ecr_by_year[s] for s in calib_years}, calib_actuals)
         cons = attach_consensus(ecr_by_year[y], curve)
-        pool = pool_for(model, cons)
+        prepared[y] = (model, cons, pool_for(model, cons))
 
-        for w in WEIGHT_GRID:
-            weights = {p: w for p in POSITIONS}
-            blended = blend_projections(model, cons, weights, add_missing=True)
-            r = evaluate(blended, pool, actuals[y]).with_columns(
-                pl.lit(y).alias("year"), pl.lit(w).alias("model_weight")
+    def run(weights: dict, rookie_weight: float, label: dict) -> list[pl.DataFrame]:
+        out = []
+        for y, (model, cons, pool) in prepared.items():
+            blended = blend_projections(model, cons, weights, add_missing=True, rookie_weight=rookie_weight)
+            out.append(
+                evaluate(blended, pool, actuals[y]).with_columns(
+                    pl.lit(y).alias("year"), *[pl.lit(v).alias(k) for k, v in label.items()]
+                )
             )
-            results.append(r)
+        return out
 
+    # Pass 1: one weight per position, rookies left to consensus.
+    results = []
+    for w in WEIGHT_GRID:
+        results += run({p: w for p in POSITIONS}, 0.0, {"model_weight": w})
     res = pl.concat(results)
     out = Path("lib/consensus_backtest_results.csv")
     res.write_csv(out)
@@ -172,27 +196,16 @@ def main(fit_years: list[int], holdout_years: list[int], holdout_max_week: int):
         print("\nFit seasons, by position and model weight (1.0 = model only, 0.0 = consensus only):")
         print(summary)
 
-    # Differences under NOISE_BAND in mean Spearman are noise at 5
-    # seasons. Among weights that close to the best, take the one whose
-    # worst season was least bad (steadier beats luckier).
-    top = summary.group_by("position").agg(pl.col("mean_spearman").max().alias("_best"))
-    best = (
-        summary.join(top, on="position")
-        .filter(pl.col("mean_spearman") >= pl.col("_best") - NOISE_BAND)
-        .sort("worst_year", descending=True)
-        .group_by("position")
-        .first()
-        .drop("_best")
-        .sort("position")
-    )
+    best = _choose(summary, "position", "model_weight")
     print(f"\nChosen model weight per position (fit seasons; best worst-season within {NOISE_BAND} of the best mean):")
     print(best)
+    chosen = dict(zip(best["position"].to_list(), best["model_weight"].to_list()))
 
     if holdout_years:
         hold = res.filter(pl.col("year").is_in(holdout_years))
-        chosen = best.select("position", pl.col("model_weight").alias("chosen"))
+        ch = best.select("position", pl.col("model_weight").alias("chosen"))
         cmp = (
-            hold.join(chosen, on="position")
+            hold.join(ch, on="position")
             .filter(pl.col("model_weight").is_in([0.0, 1.0]) | (pl.col("model_weight") == pl.col("chosen")))
             .select("year", "position", "model_weight", "chosen", "spearman", "top12_hits")
             .sort("year", "position", "model_weight")
@@ -200,6 +213,29 @@ def main(fit_years: list[int], holdout_years: list[int], holdout_max_week: int):
         with pl.Config(tbl_rows=100):
             print("\nHoldout seasons (not used to choose): consensus only, model only, chosen blend")
             print(cmp)
+
+    # Pass 2: rookie weight, with the position weights just chosen.
+    # Scored as the mean Spearman across QB/RB/WR/TE (rookies are too few
+    # per position to score alone).
+    r2 = pl.concat(
+        [x for rw in WEIGHT_GRID for x in run(chosen, rw, {"rookie_weight": rw})]
+    ).filter(pl.col("position").is_in(["QB", "RB", "WR", "TE"]))
+    per_year = r2.group_by("year", "rookie_weight").agg(pl.col("spearman").mean())
+    rsum = (
+        per_year.filter(pl.col("year").is_in(fit_years))
+        .group_by("rookie_weight")
+        .agg(pl.col("spearman").mean().alias("mean_spearman"), pl.col("spearman").min().alias("worst_year"))
+        .with_columns(pl.lit("ROOKIE").alias("group"))
+        .sort("rookie_weight")
+    )
+    with pl.Config(tbl_rows=100):
+        print("\nRookie model weight (mean Spearman over QB/RB/WR/TE, fit seasons):")
+        print(rsum.drop("group"))
+        rbest = _choose(rsum, "group", "rookie_weight")
+        print(f"Chosen rookie model weight: {rbest['rookie_weight'][0]}")
+        if holdout_years:
+            print("Holdout:")
+            print(per_year.filter(pl.col("year").is_in(holdout_years)).sort("year", "rookie_weight"))
 
     print(f"\nWrote {out}")
 

@@ -870,6 +870,13 @@ def main(force_recompute: bool = False):
         print(f"Building recency-weighted projections ({LOOKBACK_SEASONS}-season lookback, decay={DECAY})...")
         projections = recency_weighted_projection(season_summary, current_season)
 
+        print("Adding draft-capital projections for rookies, shrinking second-year players toward theirs...")
+        from bin.draft_capital import apply_draft_capital, load_draft_picks
+
+        before = projections.height
+        projections = apply_draft_capital(projections, season_summary, current_season, load_draft_picks())
+        print(f"  Added {projections.height - before} drafted rookies.")
+
         print("Loading current team rosters...")
         player_teams = load_player_teams(current_season)
 
