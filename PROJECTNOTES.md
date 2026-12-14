@@ -1403,6 +1403,30 @@ week 14):
 
 JS tests: `npm test` (node --test, `src/strategies.test.mjs`).
 
+## 2027 prep, step 6: housekeeping (Dec 2026)
+
+- `CURRENT_SEASON_OVERRIDE` = 2027. The 2026 manual games overrides
+  (Jacobs, Rice) are cleared. Until nflreadpy rolls over, the 2027 board is
+  a preview:
+  - `load_player_teams` falls back to last season's rosters, so players on
+    IR now are dropped.
+  - There are no 2027 rookies, depth charts or consensus yet, so the board
+    is model-only.
+  - 2026 counts only the weeks played so far.
+  Rerun close to the draft. Backtests take explicit years and are
+  unaffected.
+- Versioned boards: `fantasy-draft-app/snapshots/<season>/`. `npm run
+  snapshot [-- label]` saves the current board, never overwriting.
+  `predeploy` runs it, so every deploy keeps the board it shipped. The
+  2026 draft-day board, taken from the gh-pages branch and identical to the
+  old dist snapshot, is `snapshots/2026/cheat_sheet_2026-08-30_draft-day.json`.
+- Post-season scripts moved into `post_season/`. Season, last fantasy
+  week and team name come from env vars. ESPN league exports and results
+  stay in gitignored `post_season/data/` and `post_season/output/`,
+  because the repo is public.
+- Tests: `tests/test_season_rollover.py` (pytest), `npm test` (strategy +
+  snapshot naming).
+
 ## Where things stand (session handoff)
 
 Everything below is committed and pushed to `main` — working tree clean,

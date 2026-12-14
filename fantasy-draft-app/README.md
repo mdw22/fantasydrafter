@@ -44,6 +44,14 @@ npm run dev
    (`npm run deploy` uses the `gh-pages` package to push `dist/` to the
    `gh-pages` branch of your repo — make sure GitHub Pages is configured
    to serve from that branch in your repo settings.)
+3. `npm run deploy` first saves a dated copy of the board to
+   `snapshots/<season>/` (`npm run snapshot`). Commit it: it's the record
+   of what you drafted with, used by the post-season scripts
+   (`post_season/`) and the draft replay (`npm run replay`).
+
+## Tests
+
+    npm test
 
 ## Notes on the data model
 
