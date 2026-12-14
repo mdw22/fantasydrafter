@@ -8,7 +8,9 @@
     "build": "vite build",
     "preview": "vite preview",
     "deploy": "gh-pages -d dist",
-    "refresh-data": "../refresh_cheat_sheet.sh"
+    "refresh-data": "../refresh_cheat_sheet.sh",
+    "test": "node --test src/strategies.test.mjs",
+    "replay": "node scripts/replay_draft.mjs"
   },
   "dependencies": {
     "react": "^18.3.1",

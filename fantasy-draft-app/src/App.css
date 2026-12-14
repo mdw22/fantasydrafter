@@ -160,6 +160,12 @@ body {
   color: rgba(241, 237, 228, 0.6);
 }
 
+.recommendation-panel__cliff {
+  font-family: var(--font-mono);
+  font-size: 0.8rem;
+  color: #f2b24a;
+}
+
 .recommendation-panel__pick--empty {
   font-family: var(--font-mono);
   font-size: 0.85rem;

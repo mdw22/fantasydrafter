@@ -13,6 +13,8 @@ import {
   nextMyPickAfter,
   probAvailableAt,
   LIKELY_AVAILABLE_THRESHOLD,
+  buildScoreContext,
+  tierCliffAlerts,
 } from "./strategies";
 
 const POSITIONS = ["QB", "RB", "WR", "TE", "K", "DEF"];
@@ -509,12 +511,20 @@ export default function App() {
   // Every available player, tagged with its strategy-adjusted score. Shared
   // by the recommendation callout and the "sort by strategy" toggle so the
   // score is only computed once per state change, not once per usage.
+  // checkPick doubles as "your next pick" for Robust RB's "he'll last,
+  // don't reach" check and for the QB/TE tier-cliff alert.
   const scoredAvailable = useMemo(() => {
+    const ctx = buildScoreContext(available, checkPick);
     return available.map((p) => ({
       ...p,
-      strategyScore: scoreFn(p, rosterCounts, currentRound),
+      strategyScore: scoreFn(p, rosterCounts, currentRound, ctx),
     }));
-  }, [available, rosterCounts, currentRound, scoreFn]);
+  }, [available, rosterCounts, currentRound, scoreFn, checkPick]);
+
+  const cliffAlerts = useMemo(
+    () => (myRosterFull ? [] : tierCliffAlerts(available, rosterCounts, checkPick, draftedIds.size + 1)),
+    [available, rosterCounts, checkPick, myRosterFull, draftedIds]
+  );
 
   const recommendation = useMemo(() => {
     // Nothing left to recommend once your roster is full.
@@ -694,6 +704,13 @@ export default function App() {
                   </span>
                 )
               )}
+              {cliffAlerts.map((a) => (
+                <span key={a.position} className="recommendation-panel__cliff">
+                  ⚠ Tier {a.tier} {a.position} likely gone by pick {checkPick} (
+                  {a.players.map((p) => p.player_display_name).join(", ")}); next tier is{" "}
+                  {Math.round(a.drop)} pts of value lower
+                </span>
+              ))}
             </div>
           ) : (
             <div className="recommendation-panel__pick recommendation-panel__pick--empty">
