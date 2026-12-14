@@ -400,19 +400,25 @@ CONSENSUS_SNAPSHOT_CUTOFF = "09-05"
 # best worst season wins. 2026 (through week 15) was held out and not
 # used to choose.
 #
-# Last run: Dec 2026, after step 2 (draft-capital rookies + second-year
-# shrink). Rookies use CONSENSUS_ROOKIE_MODEL_WEIGHT below instead.
+# Last run: Dec 2026, after step 3 (team/role-change factors).
+# Rookies use CONSENSUS_ROOKIE_MODEL_WEIGHT below instead.
 #
 #   pos  chosen  fit mean: model only -> chosen   2026 holdout: model only -> chosen
-#   QB   0.0     0.39 -> 0.58                     0.35 -> 0.34
-#   RB   0.0     0.54 -> 0.67                     0.58 -> 0.69
-#   WR   0.4     0.60 -> 0.67                     0.50 -> 0.62
-#   TE   0.0     0.42 -> 0.51                     0.30 -> 0.64
+#   QB   0.1     0.40 -> 0.53                     0.35 -> 0.29
+#   RB   0.0     0.58 -> 0.68                     0.61 -> 0.69
+#   WR   0.3     0.61 -> 0.66                     0.53 -> 0.64
+#   TE   0.1     0.43 -> 0.51                     0.31 -> 0.63
 #   K    0.6     0.35 -> 0.43                     0.11 -> -0.10 (K is mostly noise)
 #   DEF  0.0     0.10 -> 0.29                     0.34 -> 0.36 (DEF is mostly noise)
 #
-# History: step 1 (before draft capital) chose the same except TE 0.4;
-# TE's 0.0-0.4 range was within noise both times.
+# Note the scoring pool includes the model's own top-N, so when the
+# model changes, the consensus-only score moves too (QB consensus-only
+# was 0.58 after step 2, 0.53 now): compare weights within a run, not
+# scores across runs.
+#
+# History: step 1 chose QB 0 / RB 0 / WR 0.4 / TE 0.4 / K 0.6 / DEF 0;
+# step 2 the same but TE 0.0. Every change since has been within the
+# noise band.
 #
 # Read plainly: consensus out-ranks the model alone at every position;
 # the model only adds something on top of it at WR (and maybe K).
@@ -420,10 +426,10 @@ CONSENSUS_SNAPSHOT_CUTOFF = "09-05"
 # back. Rerun: python -m bin.consensus_backtest --holdout-years <season
 # in progress> --holdout-max-week <week>
 CONSENSUS_MODEL_WEIGHTS = {
-    "QB": 0.0,
+    "QB": 0.1,
     "RB": 0.0,
-    "WR": 0.4,
-    "TE": 0.0,
+    "WR": 0.3,
+    "TE": 0.1,
     "K": 0.6,
     "DEF": 0.0,
 }
@@ -471,6 +477,52 @@ DRAFT_CAPITAL_CLASSES = 12
 #   RB 0.51 -> 0.59, WR 0.56 -> 0.65, TE 0.44 -> 0.53, QB 0.45 -> 0.50,
 #   first/second-year players only 0.31 -> 0.57.
 SECOND_YEAR_SHRINK_GAMES = 4
+
+
+# ---------------------------------------------------------------------------
+# Team and role changes (bin/role_change.py)
+# ---------------------------------------------------------------------------
+#
+# Depth chart snapshot: last ESPN depth chart on or before this
+# month-day of the season (2025+; earlier seasons use week 1).
+DEPTH_SNAPSHOT_CUTOFF = "09-05"
+
+# Multiplier on the projection, keyed "POS|role|moved" where role is
+# promoted (starter now, wasn't last preseason) / demoted / same, and
+# moved = team changed since last season. Missing keys = 1.0 (so
+# "same|stayed", the reference group, is always 1.0).
+#
+# Learned by bin/role_backtest.py (Dec 2026): ratio of actual to
+# projected points in each cell, relative to the no-change cell, over
+# 2021-2025, shrunk toward 1.0 as 1 + (raw - 1) * n / (n + 10). Model-
+# only Spearman, leave-one-season-out (mean of QB/RB/WR/TE):
+#   no adjustment 0.634 -> with factors 0.652 (QB 0.57 -> 0.60,
+#   RB 0.66 -> 0.68, WR 0.71 -> 0.73, TE 0.59 -> 0.60)
+#   2026 holdout: 0.565 -> 0.592 (QB 0.59 -> 0.63, WR 0.66 -> 0.70)
+# Shrink 5 scored about the same (0.656); 10 is the steadier choice for
+# cells with under 20 players (e.g. QB promoted+moved has 9).
+ROLE_CHANGE_FACTORS = {
+    "QB|promoted|stayed": 1.49,
+    "QB|promoted|moved": 1.182,
+    "QB|demoted|stayed": 0.725,
+    "QB|demoted|moved": 0.667,
+    "QB|same|moved": 0.818,
+    "RB|promoted|stayed": 1.172,
+    "RB|promoted|moved": 0.972,
+    "RB|demoted|stayed": 0.749,
+    "RB|demoted|moved": 0.736,
+    "RB|same|moved": 0.931,
+    "WR|promoted|stayed": 1.292,
+    "WR|promoted|moved": 1.155,
+    "WR|demoted|stayed": 0.924,
+    "WR|demoted|moved": 0.826,
+    "WR|same|moved": 0.873,
+    "TE|promoted|stayed": 1.062,
+    "TE|promoted|moved": 1.131,
+    "TE|demoted|stayed": 0.884,
+    "TE|demoted|moved": 0.735,
+    "TE|same|moved": 0.99,
+}
 
 
 # ---------------------------------------------------------------------------

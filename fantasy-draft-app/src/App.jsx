@@ -131,6 +131,20 @@ function WaitBadge({ player, checkPick }) {
   );
 }
 
+// Situation tags from bin/role_change.py: new team since last season,
+// and moved up/down the preseason depth chart.
+function RoleBadges({ player }) {
+  const tags = [];
+  if (player.role_change === "promoted") tags.push(["↑ starter", "role-badge--up", "Starter on this preseason's depth chart, wasn't last year"]);
+  if (player.role_change === "demoted") tags.push(["↓ backup", "role-badge--down", "Not a starter on this preseason's depth chart, was last year"]);
+  if (player.team_changed === true) tags.push(["new team", "role-badge--team", "On a different team than last season"]);
+  return tags.map(([label, cls, title]) => (
+    <span key={label} className={`role-badge ${cls}`} title={title}>
+      {label}
+    </span>
+  ));
+}
+
 function PlayerRow({ player, rankField, onDraft, onDraftMine, myRosterFull, draftStarted, checkPick }) {
   const mineDisabled = myRosterFull || !draftStarted;
   const mineTitle = !draftStarted
@@ -170,6 +184,7 @@ function PlayerRow({ player, rankField, onDraft, onDraftMine, myRosterFull, draf
         >
           <PositionChip position={player.position} /> {player.player_display_name}
         </button>
+        <RoleBadges player={player} />
         <WaitBadge player={player} checkPick={checkPick} />
         </div>
       </td>

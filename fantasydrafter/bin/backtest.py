@@ -61,6 +61,8 @@ from lib.config import (
     SECOND_YEAR_SHRINK_GAMES,
 )
 from bin.draft_capital import apply_draft_capital
+from bin.role_change import role_features, apply_role_factors
+from lib.config import ROLE_CHANGE_FACTORS
 
 POSITIONS = ["QB", "RB", "WR", "TE"]
 
@@ -88,10 +90,13 @@ def load_year_context(season_summary: pl.DataFrame, year: int) -> dict:
     cached here.
     """
     from bin.draft_capital import load_draft_picks
+    from bin.role_change import load_preseason_depth
 
     player_teams = load_player_teams(year)
     return {
         "draft_picks": load_draft_picks(),
+        "depth_now": load_preseason_depth(year),
+        "depth_prev": load_preseason_depth(year - 1),
         "ages": load_player_ages(year),
         "player_teams": player_teams,
         "rostered_ids": None if player_teams is None else set(player_teams["player_id"].to_list()),
@@ -115,6 +120,7 @@ def build_backtest_projection(
     target_share_adjustment_strength: float = TARGET_SHARE_ADJUSTMENT_STRENGTH,
     second_year_shrink_games: float = SECOND_YEAR_SHRINK_GAMES,
     add_rookies: bool = True,
+    role_factors: dict | None = None,
     verbose: bool = True,
 ) -> pl.DataFrame:
     """
@@ -162,6 +168,16 @@ def build_backtest_projection(
     projections = apply_target_share_adjustment(
         projections, year_context["target_share"], target_share_adjustment_strength
     )
+
+    projections = role_features(
+        projections,
+        season_summary,
+        year,
+        year_context["player_teams"],
+        year_context["depth_now"],
+        year_context["depth_prev"],
+    )
+    projections = apply_role_factors(projections, ROLE_CHANGE_FACTORS if role_factors is None else role_factors)
 
     projections = filter_excluded_roster_status(projections, year_context["roster_status"], verbose=verbose)
     projections = add_position_rank(projections)

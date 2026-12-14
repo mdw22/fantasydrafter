@@ -38,6 +38,8 @@ COLUMNS_FOR_UI = [
     "vbd_vs_consensus_overall",
     "model_projected_fantasy_points",
     "projection_source",
+    "role_change",
+    "team_changed",
 ]
 
 
