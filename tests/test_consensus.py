@@ -153,3 +153,18 @@ def test_blend_without_consensus_is_model_only():
     out = blend_projections(_model(), pl.DataFrame())
     assert out["projected_fantasy_points"].to_list() == _model()["projected_fantasy_points"].to_list()
     assert set(out["projection_source"].to_list()) == {"model_only"}
+
+
+def test_rookies_use_rookie_weight():
+    model = _model().with_columns(pl.lit(None, dtype=pl.Boolean).alias("is_rookie"))
+    rookie = pl.DataFrame(
+        {"player_id": ["00-R"], "player_display_name": ["Rookie RB"], "position": ["RB"], "team": ["NYG"],
+         "projected_fantasy_points": [100.0], "is_rookie": [True]}
+    )
+    model = pl.concat([model, rookie], how="diagonal_relaxed")
+    out = blend_projections(model, _consensus(), {"WR": 0.4, "RB": 1.0, "TE": 0.5}, never_add={"00-X"}, rookie_weight=0.25)
+    r = out.filter(pl.col("player_id") == "00-R")
+    # RB weight is 1.0 (model only), but the rookie gets 0.25.
+    assert r["projected_fantasy_points"][0] == pytest.approx(0.25 * 100 + 0.75 * 280)
+    a = out.filter(pl.col("player_id") == "00-A")
+    assert a["projected_fantasy_points"][0] == pytest.approx(0.4 * 200 + 0.6 * 300)

@@ -392,37 +392,52 @@ TARGET_SHARE_ADJUSTMENT_STRENGTH = 0.1
 CONSENSUS_SNAPSHOT_CUTOFF = "09-05"
 
 # Weight on the MODEL's projection per position (1.0 = model only,
-# 0.0 = consensus only). Set by bin/consensus_backtest.py (Dec 2026):
-# fit on 2021-2025 with leave-one-season-out consensus calibration,
-# scored by Spearman rank correlation vs. actual points over each
-# position's draftable pool (model top-N + consensus top-N; a missed
-# season counts as 0). Among weights within 0.005 of the best mean, the
-# one with the best worst season wins. 2026 (through week 15) was held
-# out and not used to choose.
+# 0.0 = consensus only). Set by bin/consensus_backtest.py: fit on
+# 2021-2025 with leave-one-season-out consensus calibration, scored by
+# Spearman rank correlation vs. actual points over each position's
+# draftable pool (model top-N + consensus top-N; a missed season counts
+# as 0). Among weights within 0.005 of the best mean, the one with the
+# best worst season wins. 2026 (through week 15) was held out and not
+# used to choose.
+#
+# Last run: Dec 2026, after step 2 (draft-capital rookies + second-year
+# shrink). Rookies use CONSENSUS_ROOKIE_MODEL_WEIGHT below instead.
 #
 #   pos  chosen  fit mean: model only -> chosen   2026 holdout: model only -> chosen
-#   QB   0.0     0.40 -> 0.60                     0.33 -> 0.31
-#   RB   0.0     0.56 -> 0.69                     0.60 -> 0.70
-#   WR   0.4     0.63 -> 0.69                     0.51 -> 0.63
-#   TE   0.4     0.44 -> 0.53                     0.27 -> 0.55 (0.0 scored 0.64)
-#   K    0.6     0.35 -> 0.44                     0.11 -> -0.10 (K is mostly noise)
+#   QB   0.0     0.39 -> 0.58                     0.35 -> 0.34
+#   RB   0.0     0.54 -> 0.67                     0.58 -> 0.69
+#   WR   0.4     0.60 -> 0.67                     0.50 -> 0.62
+#   TE   0.0     0.42 -> 0.51                     0.30 -> 0.64
+#   K    0.6     0.35 -> 0.43                     0.11 -> -0.10 (K is mostly noise)
 #   DEF  0.0     0.10 -> 0.29                     0.34 -> 0.36 (DEF is mostly noise)
 #
-# Read plainly: consensus out-ranked the model alone at every position,
-# and the model only adds something on top of it at WR, TE and K (TE's
-# 0.0-0.4 range is close to flat). The point of re-running this after
-# each model improvement (rookies, role changes, QB starts) is that a
-# better model will earn back weight here.
-# Rerun: python -m bin.consensus_backtest --holdout-years <season in
-# progress> --holdout-max-week <week>
+# History: step 1 (before draft capital) chose the same except TE 0.4;
+# TE's 0.0-0.4 range was within noise both times.
+#
+# Read plainly: consensus out-ranks the model alone at every position;
+# the model only adds something on top of it at WR (and maybe K).
+# Rerun after each model improvement: a better model should earn weight
+# back. Rerun: python -m bin.consensus_backtest --holdout-years <season
+# in progress> --holdout-max-week <week>
 CONSENSUS_MODEL_WEIGHTS = {
     "QB": 0.0,
     "RB": 0.0,
     "WR": 0.4,
-    "TE": 0.4,
+    "TE": 0.0,
     "K": 0.6,
     "DEF": 0.0,
 }
+
+# Model weight for ROOKIES (whose model number is only a draft-slot
+# guess from bin/draft_capital.py), used instead of their position's
+# weight above. Set by bin/consensus_backtest.py's second pass (Dec
+# 2026): every step toward the draft-slot number made the board worse
+# (mean Spearman over QB/RB/WR/TE 0.606 at 0.0 down to 0.587 at 1.0;
+# 2026 holdout 0.574 -> 0.551). Consensus knows landing spot, depth
+# chart and camp news that draft slot alone doesn't. The draft-capital
+# number still matters for rookies consensus doesn't rank, and for a
+# model-only board if consensus can't be downloaded.
+CONSENSUS_ROOKIE_MODEL_WEIGHT = 0.0
 
 # How deep the consensus-rank -> points calibration curve goes per
 # position. Ranks past this get the curve's last (lowest) value.
@@ -434,6 +449,28 @@ CONSENSUS_CALIBRATION_MAX_RANK = {
     "K": 32,
     "DEF": 32,
 }
+
+
+# ---------------------------------------------------------------------------
+# Draft capital: rookies and second-year players (bin/draft_capital.py)
+# ---------------------------------------------------------------------------
+#
+# How many past draft classes the "points by draft pick" curves are fit
+# on (per position, per NFL season 1 and 2).
+DRAFT_CAPITAL_CLASSES = 12
+
+# Second-year players: their one-season projection is pulled toward
+# their draft slot's season-2 curve, weighted by games actually played:
+#   raw = (G * own + S * prior) / (G + S)
+# 0 = off. Set by bin/rookie_backtest.py (Dec 2026, model only, fit
+# 2021-2025): 4 had the best mean across QB/RB/WR/TE (QB +0.02 vs. 0,
+# others flat; bigger values slowly hurt WR and RB). 2026 holdout
+# preferred 12, so the true value is somewhere in 4-12.
+#
+# Same run, adding draft-capital rookies at all (vs. leaving them off):
+#   RB 0.51 -> 0.59, WR 0.56 -> 0.65, TE 0.44 -> 0.53, QB 0.45 -> 0.50,
+#   first/second-year players only 0.31 -> 0.57.
+SECOND_YEAR_SHRINK_GAMES = 4
 
 
 # ---------------------------------------------------------------------------
