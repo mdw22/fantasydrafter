@@ -30,6 +30,48 @@ export function computeOpponentGap(round, myPickPosition, teamCount = TEAM_COUNT
   return next - current - 1;
 }
 
+// Your first pick strictly after overall pick `afterPick` (1-based).
+export function nextMyPickAfter(afterPick, myPickPosition, teamCount = TEAM_COUNT) {
+  let round = Math.max(1, Math.floor(afterPick / teamCount));
+  for (;;) {
+    const pick = computeSnakePickNumber(round, myPickPosition, teamCount);
+    if (pick > afterPick) return pick;
+    round += 1;
+  }
+}
+
+// --- Market (consensus) availability ---
+// FantasyPros consensus overall rank (ecr_overall, from bin/consensus.py)
+// stands in for ADP. Real drafts scatter around it, more so later in the
+// draft, so treat a player's actual draft spot as roughly normal around
+// ecr_overall with a spread of MARKET_SPREAD_FRACTION of it (minimum
+// MARKET_SPREAD_MIN picks). A heuristic, not fitted — rerun the 2026
+// draft replay (plan step 5) before leaning on it harder.
+const MARKET_SPREAD_FRACTION = 0.2;
+const MARKET_SPREAD_MIN = 3;
+export const LIKELY_AVAILABLE_THRESHOLD = 0.7;
+
+function normalCdf(z) {
+  // Abramowitz-Stegun 7.1.26 erf approximation (error < 1.5e-7).
+  const t = 1 / (1 + 0.3275911 * Math.abs(z / Math.SQRT2));
+  const y =
+    1 -
+    ((((1.061405429 * t - 1.453152027) * t + 1.421413741) * t - 0.284496736) * t + 0.254829592) *
+      t *
+      Math.exp(-(z * z) / 2);
+  return z >= 0 ? (1 + y) / 2 : (1 - y) / 2;
+}
+
+// Probability the player is still on the board when overall pick
+// `pickNumber` comes up (i.e. the market takes him at pick >= pickNumber).
+// null when there's no consensus rank for him.
+export function probAvailableAt(player, pickNumber) {
+  const adp = player.ecr_overall;
+  if (adp === null || adp === undefined || Number.isNaN(adp)) return null;
+  const spread = Math.max(MARKET_SPREAD_MIN, MARKET_SPREAD_FRACTION * adp);
+  return 1 - normalCdf((pickNumber - 0.5 - adp) / spread);
+}
+
 export function computeRosterCounts(players, myRosterIds) {
   const counts = { QB: 0, RB: 0, WR: 0, TE: 0, K: 0, DEF: 0 };
   for (const player of players) {

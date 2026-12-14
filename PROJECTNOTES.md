@@ -1205,6 +1205,60 @@ happened before your turn get filled in automatically.
   (a 13-pick pre-fill still respects QB/TE ≤ their caps) and the
   board-inert / Reset-clears-position / out-of-range-clamping behaviors.
 
+## 2027 prep, step 1: FantasyPros consensus blend (Dec 2026)
+
+Why: the 2026 post-season review found rookies missing from the board
+entirely (Carnell Tate, Emmett Johnson, KC Concepcion, Jonah Coleman),
+role changes the model couldn't see (Isaiah Likely, Matthew Golden, Kirk
+Cousins), QB rank correlation near zero, and an "ADP" that was only last
+season's finish rank. Decided with Mike: use FantasyPros consensus via
+nflreadpy only (no outside ADP feed), and let a backtest set how much
+the board leans on consensus vs. the model, per position.
+
+What was built:
+- `bin/consensus.py`: loads the DynastyProcess archive of FantasyPros
+  rankings (`load_ff_rankings("all")`, weekly scrapes since 2020) and the
+  id map (`load_ff_playerids`). For a season it takes the last PPR
+  cheat-sheet scrape on or before Sept 5. Consensus position rank becomes
+  points through a curve fitted on past seasons' actual results
+  (`a + b*log(rank) + c*rank`, strictly decreasing). The blend is
+  `w * model + (1 - w) * consensus-implied`. Consensus-ranked players the
+  model has no row for are added (`projection_source = consensus_only`),
+  except anyone already dropped for roster status.
+- `bin/consensus_backtest.py`: chooses `w` per position. Fit on
+  2021-2025, consensus curve calibrated leave-one-season-out, scored by
+  Spearman vs. actual over each position's draftable pool (model top-N +
+  consensus top-N, missed season = 0). Among weights within 0.005 of the
+  best mean, the steadiest (best worst season) wins. 2026 through week
+  15 held out.
+- Board: "Mkt" column (consensus overall rank), "vs Mkt" replaces "vs
+  ADP", and an hourglass badge when a player is ~70%+ likely to still be
+  there at your next pick (normal around consensus rank, spread 20% of
+  it, min 3 picks; heuristic, not fitted yet).
+
+Result (Spearman, model only -> chosen blend; fit mean / 2026 holdout):
+QB w=0.0: 0.40 -> 0.60 / 0.33 -> 0.31. RB 0.0: 0.56 -> 0.69 / 0.60 ->
+0.70. WR 0.4: 0.63 -> 0.69 / 0.51 -> 0.63. TE 0.4: 0.44 -> 0.53 / 0.27
+-> 0.55. K 0.6 and DEF 0.0 are mostly noise either way. Consensus beat
+the model alone at every position; the model only adds something at WR,
+TE and K. Rerun the backtest after each later step (rookies, role
+changes, QB starts): a better model should earn weight back.
+
+Gotchas hit:
+- nflreadpy fetches DynastyProcess files from `github.com/.../raw/`,
+  which some networks block; `consensus.py` falls back to
+  raw.githubusercontent.com (downloaded with requests: polars' own HTTP
+  reader sends range requests that GitHub's CDN rejects with 501).
+- First curve attempts (rolling mean + running min; quadratic in
+  log(rank)) produced long runs of exact ties (five RBs on 256.3, QB1-QB4
+  tied), flattening rank order and tiers.
+- `bin/backtest.py`'s rostered filter silently drops DEF (team ids never
+  match a player roster); the consensus backtest adds DEF ids back.
+- Known side effect, left for step 5: VBD still values QBs well above
+  the market (Caleb Williams board #29 vs. consensus #65). The new "vs
+  Mkt" and hourglass badges make that visible at draft time; the Robust
+  RB rework is where the strategy should start using it.
+
 ## Where things stand (session handoff)
 
 Everything below is committed and pushed to `main` — working tree clean,

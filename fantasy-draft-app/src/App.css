@@ -515,6 +515,15 @@ body {
   cursor: pointer;
 }
 
+.name-cell {
+  display: flex;
+  align-items: center;
+}
+
+.name-cell .name-button {
+  flex: 1;
+}
+
 .name-button:hover {
   background: rgba(241, 237, 228, 0.06);
   text-decoration: underline;
@@ -644,7 +653,7 @@ body {
   color: var(--chalk);
 }
 
-/* --- Value badges (VBD vs. ADP proxy delta) --- */
+/* --- Value badges (board rank vs. consensus rank) --- */
 
 .value-badge {
   font-size: 0.8rem;
@@ -661,6 +670,20 @@ body {
 
 .value-badge--neutral {
   color: rgba(241, 237, 228, 0.4);
+}
+
+/* "Likely still there at your next pick" marker (consensus-based) */
+
+.wait-badge {
+  margin: 0 0.5rem;
+  padding: 0.05rem 0.4rem;
+  border-radius: 999px;
+  font-size: 0.72rem;
+  font-weight: 600;
+  white-space: nowrap;
+  color: #9ec5ff;
+  background: rgba(158, 197, 255, 0.12);
+  cursor: help;
 }
 
 /* --- Tier divider: styled as a yard-line / first-down marker --- */
