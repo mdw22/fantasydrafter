@@ -379,6 +379,64 @@ TARGET_SHARE_ADJUSTMENT_STRENGTH = 0.1
 
 
 # ---------------------------------------------------------------------------
+# Consensus rankings blend (bin/consensus.py)
+# ---------------------------------------------------------------------------
+#
+# FantasyPros expert consensus rankings (via nflreadpy's
+# load_ff_rankings) blended with the model's own projection. See
+# bin/consensus.py for how consensus ranks become points.
+#
+# Snapshot: the last PPR cheat-sheet scrape on or before this month-day
+# of the season being drafted for. The archive is scraped weekly, so on
+# draft day this picks up the most recent consensus automatically.
+CONSENSUS_SNAPSHOT_CUTOFF = "09-05"
+
+# Weight on the MODEL's projection per position (1.0 = model only,
+# 0.0 = consensus only). Set by bin/consensus_backtest.py (Dec 2026):
+# fit on 2021-2025 with leave-one-season-out consensus calibration,
+# scored by Spearman rank correlation vs. actual points over each
+# position's draftable pool (model top-N + consensus top-N; a missed
+# season counts as 0). Among weights within 0.005 of the best mean, the
+# one with the best worst season wins. 2026 (through week 15) was held
+# out and not used to choose.
+#
+#   pos  chosen  fit mean: model only -> chosen   2026 holdout: model only -> chosen
+#   QB   0.0     0.40 -> 0.60                     0.33 -> 0.31
+#   RB   0.0     0.56 -> 0.69                     0.60 -> 0.70
+#   WR   0.4     0.63 -> 0.69                     0.51 -> 0.63
+#   TE   0.4     0.44 -> 0.53                     0.27 -> 0.55 (0.0 scored 0.64)
+#   K    0.6     0.35 -> 0.44                     0.11 -> -0.10 (K is mostly noise)
+#   DEF  0.0     0.10 -> 0.29                     0.34 -> 0.36 (DEF is mostly noise)
+#
+# Read plainly: consensus out-ranked the model alone at every position,
+# and the model only adds something on top of it at WR, TE and K (TE's
+# 0.0-0.4 range is close to flat). The point of re-running this after
+# each model improvement (rookies, role changes, QB starts) is that a
+# better model will earn back weight here.
+# Rerun: python -m bin.consensus_backtest --holdout-years <season in
+# progress> --holdout-max-week <week>
+CONSENSUS_MODEL_WEIGHTS = {
+    "QB": 0.0,
+    "RB": 0.0,
+    "WR": 0.4,
+    "TE": 0.4,
+    "K": 0.6,
+    "DEF": 0.0,
+}
+
+# How deep the consensus-rank -> points calibration curve goes per
+# position. Ranks past this get the curve's last (lowest) value.
+CONSENSUS_CALIBRATION_MAX_RANK = {
+    "QB": 45,
+    "RB": 110,
+    "WR": 140,
+    "TE": 50,
+    "K": 32,
+    "DEF": 32,
+}
+
+
+# ---------------------------------------------------------------------------
 # Roster status exclusion
 # ---------------------------------------------------------------------------
 #

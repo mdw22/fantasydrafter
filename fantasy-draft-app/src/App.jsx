@@ -10,6 +10,9 @@ import {
   isPositionFull,
   compareByScoreThenVBD,
   crossPositionValue,
+  nextMyPickAfter,
+  probAvailableAt,
+  LIKELY_AVAILABLE_THRESHOLD,
 } from "./strategies";
 
 const POSITIONS = ["QB", "RB", "WR", "TE", "K", "DEF"];
@@ -86,9 +89,10 @@ function loadPickPosition() {
 }
 
 function ValueBadge({ delta }) {
-  // delta = vbd_vs_adp_proxy_overall: positive means the model likes this
-  // player earlier than their prior-season finish (proxy) would suggest;
-  // negative means the opposite.
+  // delta = vbd_vs_consensus_overall (falls back to the older
+  // vbd_vs_adp_proxy_overall for boards built before consensus existed):
+  // positive means the board ranks this player earlier than the market
+  // does; negative means the opposite.
   if (delta === null || delta === undefined || Number.isNaN(delta)) {
     return <span className="value-badge value-badge--neutral">—</span>;
   }
@@ -105,7 +109,29 @@ function PositionChip({ position }) {
   return <span className={`chip chip--${position}`}>{position}</span>;
 }
 
-function PlayerRow({ player, rankField, onDraft, onDraftMine, myRosterFull, draftStarted }) {
+function marketDelta(player) {
+  return player.vbd_vs_consensus_overall ?? player.vbd_vs_adp_proxy_overall;
+}
+
+// "Likely still there at pick N" marker, from consensus rank (see
+// probAvailableAt in strategies.js). Only shown once the draft has
+// started and your pick position is known (checkPick != null).
+function WaitBadge({ player, checkPick }) {
+  if (checkPick == null) return null;
+  const p = probAvailableAt(player, checkPick);
+  if (p === null || p < LIKELY_AVAILABLE_THRESHOLD) return null;
+  const pct = Math.round(p * 100);
+  return (
+    <span
+      className="wait-badge"
+      title={`About ${pct}% chance he's still available at pick ${checkPick}, based on consensus rank`}
+    >
+      ⏳ {checkPick}
+    </span>
+  );
+}
+
+function PlayerRow({ player, rankField, onDraft, onDraftMine, myRosterFull, draftStarted, checkPick }) {
   const mineDisabled = myRosterFull || !draftStarted;
   const mineTitle = !draftStarted
     ? "Enter your pick number and click Start Draft first"
@@ -133,6 +159,7 @@ function PlayerRow({ player, rankField, onDraft, onDraftMine, myRosterFull, draf
       </td>
       <td className="col-rank">{player[rankField]}</td>
       <td className="col-name">
+        <div className="name-cell">
         <button
           type="button"
           className="name-button"
@@ -143,11 +170,16 @@ function PlayerRow({ player, rankField, onDraft, onDraftMine, myRosterFull, draf
         >
           <PositionChip position={player.position} /> {player.player_display_name}
         </button>
+        <WaitBadge player={player} checkPick={checkPick} />
+        </div>
       </td>
       <td className="col-num">{player.projected_fantasy_points.toFixed(1)}</td>
       <td className="col-num">{player.vbd.toFixed(1)}</td>
+      <td className="col-num" title="FantasyPros consensus overall rank">
+        {player.ecr_overall == null ? "—" : Math.round(player.ecr_overall)}
+      </td>
       <td className="col-value">
-        <ValueBadge delta={player.vbd_vs_adp_proxy_overall} />
+        <ValueBadge delta={marketDelta(player)} />
       </td>
     </tr>
   );
@@ -290,7 +322,7 @@ function simulateOpponentPicks(count, currentDraftedIds, players) {
 function TierDivider({ tier }) {
   return (
     <tr className="tier-divider-row">
-      <td colSpan={6}>
+      <td colSpan={7}>
         <div className="tier-divider">
           <span className="tier-divider__chevron">▶</span>
           <span className="tier-divider__label">Tier {tier}</span>
@@ -349,6 +381,16 @@ export default function App() {
 
   const isValidPickPosition =
     myPickPosition !== null && myPickPosition >= 1 && myPickPosition <= TEAM_COUNT;
+
+  // The pick the "likely still there" badge checks against: if you're on
+  // the clock now, your NEXT pick (can this guy wait a round?); otherwise
+  // your upcoming pick (will he make it back to you?).
+  const checkPick = useMemo(() => {
+    if (!draftStarted || !isValidPickPosition) return null;
+    const currentPick = draftedIds.size + 1;
+    const upcoming = nextMyPickAfter(currentPick - 1, myPickPosition);
+    return upcoming === currentPick ? nextMyPickAfter(currentPick, myPickPosition) : upcoming;
+  }, [draftStarted, isValidPickPosition, draftedIds, myPickPosition]);
 
   const handlePickPositionChange = (e) => {
     const raw = e.target.value;
@@ -623,6 +665,7 @@ export default function App() {
                 <span className="recommendation-panel__name">
                   {recommendation.top.player_display_name}
                 </span>
+                <WaitBadge player={recommendation.top} checkPick={checkPick} />
               </div>
               {recommendation.forced ? (
                 <span className="recommendation-panel__also">
@@ -811,13 +854,14 @@ export default function App() {
                 <th className="col-name">Player</th>
                 <th className="col-num">Proj</th>
                 <th className="col-num">VBD</th>
-                <th className="col-value">vs ADP</th>
+                <th className="col-num" title="FantasyPros consensus overall rank">Mkt</th>
+                <th className="col-value" title="Board rank vs. consensus rank">vs Mkt</th>
               </tr>
             </thead>
             <tbody>
               {rows.length === 0 && normalizedSearch ? (
                 <tr>
-                  <td colSpan={6} className="no-results-row">
+                  <td colSpan={7} className="no-results-row">
                     No players match &ldquo;{searchQuery.trim()}&rdquo;.
                   </td>
                 </tr>
@@ -831,6 +875,7 @@ export default function App() {
                     onDraftMine={handleDraftMine}
                     myRosterFull={myRosterFull}
                     draftStarted={draftStarted}
+                    checkPick={checkPick}
                   />
                 ))
               ) : (
@@ -842,6 +887,7 @@ export default function App() {
                     onDraftMine={handleDraftMine}
                     myRosterFull={myRosterFull}
                     draftStarted={draftStarted}
+                    checkPick={checkPick}
                   />
                 ))
               )}
@@ -853,7 +899,7 @@ export default function App() {
   );
 }
 
-function FragmentGroup({ group, onDraft, onDraftMine, myRosterFull, draftStarted }) {
+function FragmentGroup({ group, onDraft, onDraftMine, myRosterFull, draftStarted, checkPick }) {
   return (
     <>
       <TierDivider tier={group.tier} />
@@ -866,6 +912,7 @@ function FragmentGroup({ group, onDraft, onDraftMine, myRosterFull, draftStarted
           onDraftMine={onDraftMine}
           myRosterFull={myRosterFull}
           draftStarted={draftStarted}
+          checkPick={checkPick}
         />
       ))}
     </>

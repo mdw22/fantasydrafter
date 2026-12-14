@@ -33,6 +33,11 @@ COLUMNS_FOR_UI = [
     "vbd_rank_overall",
     "adp_proxy_rank_overall",
     "vbd_vs_adp_proxy_overall",
+    "ecr_overall",
+    "ecr_position_rank",
+    "vbd_vs_consensus_overall",
+    "model_projected_fantasy_points",
+    "projection_source",
 ]
 
 

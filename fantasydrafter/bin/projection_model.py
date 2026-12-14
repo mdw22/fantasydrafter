@@ -822,6 +822,36 @@ def add_adp_proxy(projections: pl.DataFrame, season_summary: pl.DataFrame, curre
     return projections
 
 
+def apply_consensus_blend(
+    projections: pl.DataFrame,
+    season_summary: pl.DataFrame,
+    current_season: int,
+    excluded_ids: set | None = None,
+) -> pl.DataFrame:
+    """
+    See bin/consensus.py. excluded_ids (dropped earlier for roster
+    status) are never re-added just because consensus still ranks them. If the consensus download fails, the board
+    still builds from the model alone (with a loud warning) rather than
+    failing the whole refresh on draft morning.
+    """
+    from bin.consensus import consensus_for_season, blend_projections
+
+    try:
+        consensus = consensus_for_season(current_season, season_summary)
+    except Exception as exc:  # noqa: BLE001
+        print(f"  WARNING: consensus rankings unavailable ({exc}). Board is MODEL ONLY.")
+        consensus = pl.DataFrame()
+
+    if consensus.height:
+        print(f"  Consensus snapshot {consensus['ecr_scrape_date'][0]}: {consensus.height} ranked players.")
+    before = projections.height
+    blended = blend_projections(projections, consensus, never_add=excluded_ids)
+    added = blended.height - before
+    if added:
+        print(f"  Added {added} consensus-ranked players the model had no history for (rookies, unsigned veterans).")
+    return blended
+
+
 def main(force_recompute: bool = False):
     out_path = Path("lib/projections.csv")
 
@@ -888,7 +918,12 @@ def main(force_recompute: bool = False):
         roster_status = load_current_roster_status(current_season)
 
         print("Dropping players with an excluded roster status (e.g. season-ending injury)...")
+        before_ids = set(projections["player_id"].to_list())
         projections = filter_excluded_roster_status(projections, roster_status, player_teams)
+        status_excluded_ids = before_ids - set(projections["player_id"].to_list())
+
+        print("Blending with FantasyPros consensus rankings (weights per position in config.py)...")
+        projections = apply_consensus_blend(projections, season_summary, current_season, status_excluded_ids)
 
         print("Ranking within position...")
         projections = add_position_rank(projections)

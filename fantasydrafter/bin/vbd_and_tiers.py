@@ -156,6 +156,16 @@ def compute_vbd(projections: pl.DataFrame, starters: dict[str, int]) -> pl.DataF
             )
         )
 
+    # Same cross-reference against FantasyPros consensus overall rank
+    # (bin/consensus.py) — the closest thing to real ADP the tool has.
+    # Positive = the board likes this player more than the market does.
+    if "ecr_overall" in combined.columns:
+        combined = combined.with_columns(
+            (pl.col("ecr_overall").round(0).cast(pl.Int64) - pl.col("vbd_rank_overall")).alias(
+                "vbd_vs_consensus_overall"
+            )
+        )
+
     return combined
 
 
