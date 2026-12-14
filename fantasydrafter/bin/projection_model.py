@@ -921,6 +921,21 @@ def main(force_recompute: bool = False):
         print("Applying target share adjustment...")
         projections = apply_target_share_adjustment(projections, target_share)
 
+        print("Adjusting for team and depth-chart role changes...")
+        from bin.role_change import load_preseason_depth, role_features, apply_role_factors
+
+        projections = role_features(
+            projections,
+            season_summary,
+            current_season,
+            player_teams,
+            load_preseason_depth(current_season),
+            load_preseason_depth(current_season - 1),
+        )
+        projections = apply_role_factors(projections)
+        changed = projections.filter(pl.col("role_change_factor") != 1.0).height
+        print(f"  Adjusted {changed} players (promoted/demoted/changed teams).")
+
         print("Loading current roster status (active/reserve)...")
         roster_status = load_current_roster_status(current_season)
 

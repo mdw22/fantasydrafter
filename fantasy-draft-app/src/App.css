@@ -686,6 +686,33 @@ body {
   cursor: help;
 }
 
+.role-badge {
+  margin-left: 0.4rem;
+  padding: 0.05rem 0.4rem;
+  border-radius: 4px;
+  font-size: 0.68rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  white-space: nowrap;
+  cursor: help;
+}
+
+.role-badge--up {
+  color: #7fd99a;
+  background: rgba(127, 217, 154, 0.12);
+}
+
+.role-badge--down {
+  color: var(--alert);
+  background: rgba(255, 120, 100, 0.12);
+}
+
+.role-badge--team {
+  color: rgba(241, 237, 228, 0.75);
+  background: rgba(241, 237, 228, 0.08);
+}
+
 /* --- Tier divider: styled as a yard-line / first-down marker --- */
 
 .tier-divider-row td {

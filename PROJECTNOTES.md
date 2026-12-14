@@ -1293,6 +1293,42 @@ status, so rookies who got hurt this season (Jeremiyah Love) drop off.
 That only happens when re-running a past season; in August there's no
 current-season status yet.
 
+## 2027 prep, step 3: team and depth-chart role changes (Dec 2026)
+
+`bin/role_change.py` tags each QB/RB/WR/TE from the preseason depth chart
+(`load_depth_charts`; 2025+ is ESPN daily snapshots, last one on or
+before Sept 5; 2024 and earlier is weekly, week 1) against the same
+thing a year earlier: promoted (starter now, not last preseason),
+demoted, or same; plus whether his team changed since last season. The
+projection is multiplied by `ROLE_CHANGE_FACTORS["POS|role|moved"]`,
+learned by `bin/role_backtest.py` as each cell's actual/projected ratio
+relative to the no-change cell, shrunk with n/(n+10). Runs in
+`build_backtest_projection` too.
+
+Result (model only, leave-one-season-out, mean of QB/RB/WR/TE):
+0.634 -> 0.652; 2026 holdout 0.565 -> 0.592 (QB 0.59 -> 0.63). Biggest
+factors: QB promoted on the same team 1.49x, WR promoted 1.29x, RB
+demoted 0.75x, QB changing teams without a role change 0.82x. 2026
+examples now tagged: Cousins, Brissett, Shough (QB promoted), Likely (TE
+promoted, new team), Skattebo and Tuten (RB promoted).
+
+The consensus blend barely moved (QB 0 -> 0.1, WR 0.4 -> 0.3, TE 0 ->
+0.1, all within noise); consensus already prices most depth-chart news.
+
+Board: "↑ starter", "↓ backup" and "new team" tags next to names.
+
+Not done from the plan: scaling movers by their new team's vacated
+targets/carries. The factor cells already capture most of the average
+effect; a per-player vacated-volume term would need its own backtest.
+
+Gotchas:
+- Depth chart format changed in 2025 (weekly `depth_team` -> ESPN
+  daily `pos_rank`, WR split into three slots). 2025's "previous year"
+  is the old format, which is why 2025 shows more demotions than other
+  years (47 vs. ~10). The factors still helped in every season.
+- Team codes differ by source (LA/LAR, JAX/JAC, ARI/AZ); compared
+  after normalizing.
+
 ## Where things stand (session handoff)
 
 Everything below is committed and pushed to `main` — working tree clean,
